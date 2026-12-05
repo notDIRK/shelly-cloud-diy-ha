@@ -73,15 +73,17 @@ def async_get_own_device(
 def entry_shelly_ids(dev_reg: dr.DeviceRegistry, config_entry_id: str) -> set[str]:
     """Return the Shelly ids of the enabled devices one entry owns.
 
+    ``async_entries_for_config_entry`` reads the registry's per-entry index
+    instead of walking every device, and answers the same on both sides of
+    the HA 2026.11 single-entry change, so it needs no compat shim.
+
     The same scope ``detect_orphans`` inspects: only devices carrying a
     ``(DOMAIN, <shelly id>)`` identifier, owned by this entry, and not
     disabled by the user.
     """
     ids: set[str] = set()
-    for device in iter_devices(dev_reg):
+    for device in dr.async_entries_for_config_entry(dev_reg, config_entry_id):
         if device.disabled_by is not None:
-            continue
-        if config_entry_id not in device_config_entry_ids(device):
             continue
         for domain, ident in device.identifiers:
             if domain == DOMAIN:

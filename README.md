@@ -504,8 +504,9 @@ moved from one `shelly-<n>-eu.shelly.cloud` host to another, and the old host
 kept answering — but with only a single stale device. The integration keeps
 asking the server you entered during setup. There is no documented way to ask
 Shelly which server an account lives on, so the integration watches for the
-symptom instead: when most of the devices Home Assistant knows for an entry
-have not been reported for **more than an hour** although the connection works,
+symptom instead: when three quarters of the devices Home Assistant knows for
+an entry (all but one on an entry with two to four devices) have not been
+reported for **more than an hour** although the connection works,
 it raises a repair under Settings → System → Repairs that names the configured
 server. The repair clears by itself once the devices report again.
 

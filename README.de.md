@@ -532,8 +532,9 @@ Konto zog von einem `shelly-<n>-eu.shelly.cloud`-Host auf einen anderen, und der
 alte Host antwortete weiter — aber nur noch mit einem einzigen veralteten Gerät.
 Die Integration fragt den Server, den du beim Setup eingetragen hast. Einen
 dokumentierten Weg, Shelly nach dem Server eines Kontos zu fragen, gibt es
-nicht; die Integration achtet deshalb auf das Symptom: Meldet Shelly Cloud die
-meisten Geräte, die Home Assistant für einen Eintrag kennt, **seit über einer
+nicht; die Integration achtet deshalb auf das Symptom: Meldet Shelly Cloud drei
+Viertel der Geräte, die Home Assistant für einen Eintrag kennt (bei einem
+Eintrag mit zwei bis vier Geräten alle bis auf eines), **seit über einer
 Stunde** nicht mehr, obwohl die Verbindung funktioniert, erscheint unter
 Einstellungen → System → Reparaturen ein Hinweis mit dem eingetragenen Server.
 Er verschwindet von selbst, sobald sich die Geräte wieder melden.

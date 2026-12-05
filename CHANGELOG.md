@@ -15,12 +15,14 @@ which has no release pages.
   server.** The old server can keep answering with the same key but with only
   a stale remnant of your devices, so almost everything went unavailable
   without any error. When at least three quarters of the devices Home
-  Assistant knows for an entry have not been reported for over an hour while
-  the poll still succeeds, a repair card now says so, shows the configured
-  server and tells you where to compare it. It clears by itself once the
-  devices report again. Entries with a single device never get it: one
-  missing device cannot be told apart from one removed device. Reported by
-  @abx7046 in #71.
+  Assistant knows for an entry — all but one on an entry with two to four
+  devices — have not been reported for over an hour while the poll still
+  succeeds, a repair card now says so, shows the configured server and tells
+  you where to compare it. It clears by itself once the devices report
+  again, keeps your Ignore across restarts, and replaces the per-device
+  "missing" card for the same devices while it applies. Entries with a
+  single device never get it: one missing device cannot be told apart from
+  one removed device. Reported by @abx7046 in #71.
 - **New: Reconfigure.** Settings → Devices & services → Shelly Cloud DIY →
   ⋮ → Reconfigure changes the server address and the cloud key of an
   existing entry in place. Devices, entities and settings stay; before this

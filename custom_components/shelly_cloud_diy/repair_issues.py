@@ -90,6 +90,11 @@ ACCOUNT_MOVED_MIN_SECONDS = 3600.0
 # missing and one stale left. Three quarters is far above what a single sold
 # device or one offline BLU gateway takes out of any fleet bigger than a
 # handful, and still reached by a server move that leaves a remnant behind.
+#
+# For small entries the share is capped at "all but one" (see
+# is_account_moved_absence), because ceil(0.75 * k) would otherwise demand
+# every device of a two- or three-device entry and miss exactly the shape of
+# #71: one stale device left behind.
 ACCOUNT_MOVED_MIN_FRACTION = 0.75
 
 # An entry with one known device never gets the card: one device missing
@@ -229,12 +234,26 @@ def is_account_moved_absence(missing: set[str], known: set[str]) -> bool:
     """True if enough of the known devices are missing to suspect the server.
 
     Its own rule rather than ``is_mass_absence``, see
-    ACCOUNT_MOVED_MIN_FRACTION.
+    ACCOUNT_MOVED_MIN_FRACTION. Threshold: ``min(ceil(0.75 * k), k - 1)``
+    for ``k >= 2`` known devices: one of two, two of
+    three, three of four, and three quarters of any larger fleet.
+
+    "All but one" is safe as a floor because ABSENCE is a strong signal
+    here: a device that is merely offline still appears in
+    ``/device/all_status``, with stale data. A device that is not in the
+    answer at all has been removed from the account — or the poll is
+    asking the wrong server. The known exception is a Shelly BLU device,
+    which is only listed while its gateway bridges it (see
+    MISSING_DEVICE_MIN_SECONDS): a two-device entry of a gateway and one
+    BLU child whose gateway stays down for an hour does get the card. The
+    one-hour gate and the reset on any poll without the condition are what
+    keep the brief omissions ``all_status`` is known for from counting.
     """
-    if len(known) < ACCOUNT_MOVED_MIN_KNOWN:
+    k = len(known)
+    if k < ACCOUNT_MOVED_MIN_KNOWN:
         return False
-    missing = missing & known
-    return len(missing) >= math.ceil(ACCOUNT_MOVED_MIN_FRACTION * len(known))
+    threshold = min(math.ceil(ACCOUNT_MOVED_MIN_FRACTION * k), k - 1)
+    return len(missing & known) >= threshold
 
 
 def account_moved_verdict(

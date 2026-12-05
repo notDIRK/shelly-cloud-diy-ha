@@ -96,9 +96,22 @@ def test_rule_single_device_entry_never_fires() -> None:
     assert is_account_moved_absence(_ids(1), _ids(1)) is False
 
 
-def test_rule_two_device_entry_fires_only_when_both_are_gone() -> None:
-    assert is_account_moved_absence(_ids(2), _ids(2)) is True
-    assert is_account_moved_absence(_ids(1), _ids(2)) is False
+def test_rule_two_device_entry_one_missing_fires() -> None:
+    """#71's shape on the smallest entry that can show it: one stale left."""
+    assert is_account_moved_absence(_ids(1), _ids(2)) is True
+
+
+def test_rule_two_device_entry_nothing_missing_does_not() -> None:
+    assert is_account_moved_absence(set(), _ids(2)) is False
+
+
+def test_rule_three_device_entry_two_missing_fires() -> None:
+    assert is_account_moved_absence(_ids(2), _ids(3)) is True
+
+
+def test_rule_three_device_entry_one_missing_does_not() -> None:
+    """Negative control of the test above: one device fewer missing."""
+    assert is_account_moved_absence(_ids(1), _ids(3)) is False
 
 
 def test_rule_large_fleet_thirty_of_hundred_does_not() -> None:
@@ -368,3 +381,269 @@ def test_failed_polls_do_not_reach_the_check(monkeypatch, err) -> None:
     with pytest.raises(UpdateFailed):
         asyncio.run(coord._async_update_data())
     assert reached == []
+
+
+# ── Part E: Ignore survives a reload (no delete before the condition ends) ─
+
+
+def test_a_fresh_coordinator_leaves_a_standing_card_alone(monkeypatch) -> None:
+    """After a reload the streak is zero; the condition still holds.
+
+    Deleting here would discard the user's Ignore, which the issue registry
+    keeps on the issue itself, and the card would come back un-ignored an
+    hour later.
+    """
+    d = _Driver(monkeypatch)
+    d.sink.raised = {"missing": "19", "known": "20", "server_uri": SERVER}
+    d.polls(STALE_REMNANT, 1)
+    assert d.sink.calls == []
+    assert d.sink.raised is not None
+
+
+def test_a_fresh_coordinator_deletes_the_card_once_devices_are_back(
+    monkeypatch,
+) -> None:
+    """Negative control of the test above: only the poll's answer changes."""
+    d = _Driver(monkeypatch)
+    d.sink.raised = {"missing": "19", "known": "20", "server_uri": SERVER}
+    d.polls(FLEET, 1)
+    assert d.sink.kinds == ["delete"]
+
+
+# ── Part F: the real poll path ────────────────────────────────────────
+
+
+class _PollApi:
+    def __init__(self, devices_status: dict[str, Any]) -> None:
+        self.devices_status = devices_status
+
+    async def get_all_status(self) -> dict[str, Any]:
+        return {"devices_status": self.devices_status}
+
+
+class _StubHass:
+    def __init__(self) -> None:
+        self.data: dict[str, Any] = {}
+
+    def async_create_task(self, coro: Any) -> None:
+        coro.close()
+
+
+def _mains() -> dict[str, Any]:
+    return {"_updated": "2026-12-05 10:00:00", "cloud": {"connected": True}}
+
+
+class _MissingSink:
+    """Like ``_Sink``, for the per-device card."""
+
+    def __init__(self) -> None:
+        self.raised: set[str] | None = None
+        self.calls: list[str] = []
+
+    def __call__(self, hass, entry, *, active, missing, names) -> None:
+        if active:
+            if self.raised == set(missing):
+                return
+            self.raised = set(missing)
+            self.calls.append("create")
+        elif self.raised is not None:
+            self.raised = None
+            self.calls.append("delete")
+
+
+class _PollDriver:
+    """Drives the REAL ``_async_update_data``, with HA's edges faked."""
+
+    def __init__(
+        self,
+        monkeypatch,
+        *,
+        registered: set[str],
+        options: dict[str, Any],
+    ) -> None:
+        self.clock = _Clock()
+        self.moved = _Sink()
+        self.missing = _MissingSink()
+        coord = object.__new__(ShellyCloudCoordinator)
+        coord._api = _PollApi({})
+        coord.hass = _StubHass()
+        coord._entry = SimpleNamespace(
+            entry_id="entry-test", title="t",
+            data={"server_uri": SERVER}, options=options,
+        )
+        coord.devices = {}
+        coord._known_device_ids = set()
+        coord.device_names = {}
+        coord._names_attempted = set()
+        coord._name_lookup_in_flight = False
+        coord.virtual_configs = {}
+        coord._vcomp_config_in_flight = False
+        coord._sleep_seen = {}
+        coord.checkins = {}
+        coord._rate_limit_streak = 0
+        coord._rate_limit_since = None
+        coord._rate_limit_reported = False
+        coord._ambiguous_auth_streak = 0
+        coord._ambiguous_auth_since = None
+        coord._missing_streak = {}
+        coord._missing_since = {}
+        coord._moved_streak = 0
+        coord._moved_since = None
+        coord._moved_reported = False
+        coord._registered_shelly_ids = lambda: set(registered)
+        coord._display_names = lambda ids: {}
+        coord._relay_fault_streak = {}
+        coord._relay_fault_since = {}
+        coord._relay_healthy_since = {}
+        coord.relay_faults = set()
+        coord._health_streak = {}
+        coord._health_since = {}
+        coord.device_health = {}
+        self.coord = coord
+
+        monkeypatch.setattr(coordinator_mod, "time", self.clock)
+        monkeypatch.setattr(
+            coordinator_mod, "async_manage_account_moved_issue", self.moved
+        )
+        monkeypatch.setattr(
+            coordinator_mod, "async_manage_missing_devices_issue", self.missing
+        )
+        for name, stub in {
+            "async_manage_rate_limit_issue": lambda hass, entry, *, active: None,
+            "async_manage_relay_fault_issue":
+                lambda hass, entry, *, active, faults, names: None,
+            "async_manage_device_health_issue":
+                lambda hass, entry, *, active, findings, names: None,
+            "async_dispatcher_send": lambda *a, **k: None,
+        }.items():
+            monkeypatch.setattr(coordinator_mod, name, stub)
+
+    def polls(self, reported: set[str], count: int, step: float = POLL_S) -> None:
+        self.coord._api.devices_status = {did: _mains() for did in reported}
+        for _ in range(count):
+            asyncio.run(self.coord._async_update_data())
+            self.clock.now += step
+
+
+def test_the_poll_hands_the_check_every_reported_id(monkeypatch) -> None:
+    """Unfiltered: deselected ids in the answer count as seen."""
+    d = _PollDriver(
+        monkeypatch, registered=_ids(4),
+        options={"enabled_devices": ["dev000"]},
+    )
+    received: list[set[str]] = []
+    real = d.coord._evaluate_account_moved
+    d.coord._evaluate_account_moved = lambda seen: (
+        received.append(set(seen)) or real(seen)
+    )
+    d.polls(_ids(4) | {"elsewhere"}, 1)
+    assert received == [_ids(4) | {"elsewhere"}]
+
+
+def test_a_server_move_raises_the_card_through_the_real_poll(monkeypatch) -> None:
+    d = _PollDriver(monkeypatch, registered=FLEET, options={})
+    d.polls(STALE_REMNANT, HOUR_OF_POLLS)
+    assert d.moved.raised == {"missing": "19", "known": "20", "server_uri": SERVER}
+
+
+def test_a_healthy_fleet_raises_nothing_through_the_real_poll(monkeypatch) -> None:
+    """Negative control of the test above: only the poll's answer changes."""
+    d = _PollDriver(monkeypatch, registered=FLEET, options={})
+    d.polls(FLEET, HOUR_OF_POLLS)
+    assert d.moved.calls == []
+
+
+# ── Part G: one cause, one card ───────────────────────────────────────
+
+SMALL = _ids(4)
+# Long steps: the per-device card needs 24 h, which at 60 s would be 1440
+# polls. Two-hour steps serve both gates in a dozen polls.
+DAY_OF_POLLS = 14
+STEP_2H = 7200.0
+
+
+def test_a_server_move_does_not_also_raise_the_per_device_card(
+    monkeypatch,
+) -> None:
+    d = _PollDriver(
+        monkeypatch, registered=SMALL,
+        options={"enabled_devices": sorted(SMALL)},
+    )
+    d.polls({"dev003"}, DAY_OF_POLLS, STEP_2H)
+    assert d.moved.kinds == ["create"]
+    assert d.missing.calls == []
+
+
+def test_without_the_server_move_condition_the_per_device_card_comes(
+    monkeypatch,
+) -> None:
+    """Negative control of the test above: only the registry is empty, so
+    the server-move condition cannot hold and nothing suppresses the
+    per-device card for the same three absent ids."""
+    d = _PollDriver(
+        monkeypatch, registered=set(),
+        options={"enabled_devices": sorted(SMALL)},
+    )
+    d.polls({"dev003"}, DAY_OF_POLLS, STEP_2H)
+    assert d.missing.calls == ["create"]
+    assert d.missing.raised == {"dev000", "dev001", "dev002"}
+
+
+def test_a_standing_per_device_card_is_left_alone_during_a_server_move(
+    monkeypatch,
+) -> None:
+    d = _PollDriver(
+        monkeypatch, registered=SMALL,
+        options={"enabled_devices": sorted(SMALL)},
+    )
+    d.missing.raised = {"dev000"}
+    d.polls({"dev003"}, 3)
+    assert d.missing.calls == []
+    assert d.missing.raised == {"dev000"}
+
+
+# ── Part H: which registry devices count ──────────────────────────────
+
+
+def _device(
+    shelly_id: str,
+    entry_id: str,
+    *,
+    disabled: bool = False,
+    domain: str = "shelly_cloud_diy",
+):
+    import attr
+    from homeassistant.helpers import device_registry as dr
+
+    fields = {a.name for a in attr.fields(dr.DeviceEntry)}
+    kwargs: dict[str, Any] = {"identifiers": {(domain, shelly_id)}}
+    if "config_entry_id" in fields:          # HA 2026.11+: one entry
+        kwargs["config_entry_id"] = entry_id
+    else:
+        kwargs["config_entries"] = {entry_id}
+    if disabled:
+        kwargs["disabled_by"] = dr.DeviceEntryDisabler.USER
+    return dr.DeviceEntry(**kwargs)
+
+
+def _registry(*devices):
+    """The registry's real device container, so its per-entry index is real."""
+    from homeassistant.helpers import device_registry as dr
+
+    items = dr.ActiveDeviceRegistryItems()
+    for device in devices:
+        items[device.id] = device
+    return SimpleNamespace(devices=items)
+
+
+def test_registry_ids_are_this_entrys_enabled_devices_only() -> None:
+    from custom_components.shelly_cloud_diy.utils.registry import entry_shelly_ids
+
+    reg = _registry(
+        _device("mine01", "entry-test"),
+        _device("mine02", "entry-test"),
+        _device("muted0", "entry-test", disabled=True),
+        _device("theirs", "entry-other"),
+        _device("x", "entry-test", domain="another_domain"),
+    )
+    assert entry_shelly_ids(reg, "entry-test") == {"mine01", "mine02"}
