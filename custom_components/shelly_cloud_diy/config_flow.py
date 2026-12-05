@@ -13,6 +13,11 @@ User setup is a two-step flow:
    happens for users who also run the HA-Core Shelly LAN integration and
    only want cloud-only devices materialised.
 
+Reconfigure (⋮ → Reconfigure on the entry) re-asks for the key and the server
+URI with the same form and check as re-authentication, and rewrites the entry
+in place — the way out when Shelly moves an account to another cloud server
+(#71), where adding the account again would only create a second entry.
+
 Options flow exposes the poll interval, the optional local gateway URL
 for the historical-data service, a mirror of the device-selection step so
 users can change their mind later, and the opt-in cloud control channel.
@@ -106,6 +111,44 @@ def _entry_unique_id(server_uri: str, auth_key: str) -> str:
     """
     digest = hashlib.sha256(auth_key.encode()).hexdigest()[:16]
     return f"{server_uri}#{digest}"
+
+
+def _credentials_schema(stored_uri: str) -> vol.Schema:
+    """The key + server form shared by re-authentication and reconfigure.
+
+    The key is always asked for and never prefilled: a credential has no
+    business being echoed back into a form. The server URI is prefilled with
+    the stored one, so a user who only needs one of the two changes only
+    that one.
+    """
+    return vol.Schema(
+        {
+            vol.Required(CONF_AUTH_KEY): str,
+            vol.Optional(CONF_SERVER_URI, default=stored_uri): str,
+        }
+    )
+
+
+async def _async_check_credentials(
+    hass: Any, server_uri: str, auth_key: str, context: str
+) -> dict[str, str]:
+    """Test a key + server pair against Shelly Cloud; return form errors.
+
+    An empty dict means the pair works. Only the pair can be tested at all,
+    so the two are never checked one at a time.
+    """
+    session = async_get_clientsession(hass)
+    try:
+        api = ShellyCloudControl(session, server_uri, auth_key)
+        await api.validate()
+    except ShellyCloudAuthError:
+        return {"base": "invalid_auth"}
+    except ShellyCloudTransportError:
+        return {"base": "cannot_connect"}
+    except ShellyCloudError:
+        _LOGGER.exception("Unexpected API error during %s", context)
+        return {"base": "unknown"}
+    return {}
 
 
 # ── Schemas ────────────────────────────────────────────────────────────
@@ -573,18 +616,10 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not auth_key:
                 errors[CONF_AUTH_KEY] = "required"
             else:
-                session = async_get_clientsession(self.hass)
-                try:
-                    api = ShellyCloudControl(session, server_uri, auth_key)
-                    await api.validate()
-                except ShellyCloudAuthError:
-                    errors["base"] = "invalid_auth"
-                except ShellyCloudTransportError:
-                    errors["base"] = "cannot_connect"
-                except ShellyCloudError:
-                    _LOGGER.exception("Unexpected API error during reauth")
-                    errors["base"] = "unknown"
-                else:
+                errors = await _async_check_credentials(
+                    self.hass, server_uri, auth_key, "reauth"
+                )
+                if not errors:
                     self.hass.config_entries.async_update_entry(
                         entry,
                         data={
@@ -598,12 +633,81 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_AUTH_KEY): str,
-                    vol.Optional(CONF_SERVER_URI, default=stored_uri): str,
-                }
-            ),
+            data_schema=_credentials_schema(stored_uri),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Point an existing entry at another cloud server, or another key.
+
+        The way out of a server move (#71): the old server can keep accepting
+        the key while reporting a stale remnant of the fleet, so nothing ever
+        triggers a re-authentication, and adding the account again creates a
+        SECOND entry next to the old one rather than replacing it. This step
+        edits the entry in place — devices, entities and options stay.
+
+        Same form and the same pair check as re-authentication. The unique id
+        embeds the server URI, so it is rewritten too; a pair that already
+        belongs to another entry is refused rather than producing two entries
+        polling the same account.
+        """
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        stored_uri = entry.data[CONF_SERVER_URI]
+
+        if user_input is not None:
+            auth_key = user_input[CONF_AUTH_KEY].strip()
+            server_uri = (user_input.get(CONF_SERVER_URI) or "").strip() or stored_uri
+            if not auth_key:
+                errors[CONF_AUTH_KEY] = "required"
+            else:
+                errors = await _async_check_credentials(
+                    self.hass, server_uri, auth_key, "reconfigure"
+                )
+            if not errors:
+                new_unique_id = _entry_unique_id(server_uri, auth_key)
+                for other in self._async_current_entries(include_ignore=False):
+                    if other.entry_id == entry.entry_id:
+                        continue
+                    # The stored pair as well as the id, for the same reason
+                    # as in ``async_step_user``: entries from before #52 carry
+                    # the bare server URI as their id.
+                    if other.unique_id == new_unique_id or (
+                        other.data.get(CONF_SERVER_URI) == server_uri
+                        and other.data.get(CONF_AUTH_KEY) == auth_key
+                    ):
+                        return self.async_abort(reason="already_configured")
+                # Only the two fields of this form change; the cloud-control
+                # token and everything else in ``entry.data`` are carried
+                # over.
+                #
+                # Deliberately NOT ``async_update_reload_and_abort``: from HA
+                # 2026.x that helper reports an entry with an update listener
+                # (this one has ``_async_options_updated``), announced to
+                # break in 2026.12. The listener cannot do the reload either,
+                # because it ignores ``entry.data`` writes on purpose (a
+                # rotated OAuth token must not reload the entry). So this is
+                # the helper's own body, spelled out: write, schedule the
+                # reload — which, unlike an awaited ``async_reload``, cannot
+                # raise into the flow for an entry disabled meanwhile — and
+                # end the flow.
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    unique_id=new_unique_id,
+                    data={
+                        **entry.data,
+                        CONF_AUTH_KEY: auth_key,
+                        CONF_SERVER_URI: server_uri,
+                    },
+                )
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reconfigure_successful")
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_credentials_schema(stored_uri),
             errors=errors,
         )
 

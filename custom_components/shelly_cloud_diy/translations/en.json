@@ -64,6 +64,18 @@
           "email": "The email address you use in the Shelly app.",
           "password": "Used once to sign in and then discarded. Only the resulting token is stored."
         }
+      },
+      "reconfigure": {
+        "title": "Change the Shelly Cloud server",
+        "description": "Use this when Shelly moved your account to a different cloud server, or to switch to a new Authorization cloud key. Both are shown together in the Shelly Smart Control app (Settings → Access and permissions → Get key). The pair is checked against Shelly Cloud before anything is saved; your devices, entities and settings stay as they are.",
+        "data": {
+          "auth_key": "Authorization cloud key",
+          "server_uri": "Server URI"
+        },
+        "data_description": {
+          "auth_key": "The long string the Shelly Smart Control app shows under Access and permissions.",
+          "server_uri": "The server address shown next to the key; the stored value is prefilled."
+        }
       }
     },
     "error": {
@@ -77,7 +89,8 @@
     "abort": {
       "already_configured": "This cloud key is already configured.",
       "reauth_entry_missing": "Could not find the integration to re-authenticate.",
-      "reauth_successful": "Authorization cloud key updated."
+      "reauth_successful": "Authorization cloud key updated.",
+      "reconfigure_successful": "Server address and cloud key updated."
     }
   },
   "options": {
