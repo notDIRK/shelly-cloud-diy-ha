@@ -263,3 +263,34 @@ def test_cloud_control_reauth_stores_the_token_and_schedules_a_reload(
     assert entry.data["auth_key"] == KEY, "the poll credential is untouched"
     assert entry.unique_id == config_flow._entry_unique_id(OLD_SERVER, KEY)
     assert reloads == ["e1"]
+
+
+# ── Server URIs are compared the way the client reads them ───────────
+
+
+def test_a_clash_written_without_scheme_is_still_a_clash(monkeypatch) -> None:
+    """``shelly-x`` and ``https://shelly-x/`` are the same server."""
+    entry = _Entry("e1", OLD_SERVER, KEY)
+    other = _Entry(
+        "e2", "shelly-323-eu.shelly.cloud/", KEY, unique_id="legacy-id"
+    )
+    flow, _seen, reloads = _flow(monkeypatch, entry, [other])
+
+    result = _submit(flow)
+
+    assert result["reason"] == "already_configured"
+    assert reloads == []
+
+
+def test_a_different_host_without_scheme_is_no_clash(monkeypatch) -> None:
+    """Negative control of the test above: only the host differs."""
+    entry = _Entry("e1", OLD_SERVER, KEY)
+    other = _Entry(
+        "e2", "shelly-324-eu.shelly.cloud/", KEY, unique_id="legacy-id"
+    )
+    flow, _seen, reloads = _flow(monkeypatch, entry, [other])
+
+    result = _submit(flow)
+
+    assert result["reason"] == "reconfigure_successful"
+    assert reloads == ["e1"]

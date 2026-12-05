@@ -98,9 +98,30 @@ from .utils.token_store import token_to_storage
 
 _LOGGER = logging.getLogger(__name__)
 
+# The real client class, kept under a second name for ``_same_server``.
+_ShellyCloudControlClass = ShellyCloudControl
+
 # Gap between the /device/all_status call and the v2 name lookup so we
 # stay under the shared 1 req/s rate limit.
 _V2_NAME_LOOKUP_GAP_S = 1.2
+
+def _same_server(left: str | None, right: str | None) -> bool:
+    """Whether two stored server URIs name the same server.
+
+    Compared the way the client builds its base URL from them, so
+    ``shelly-42-eu.shelly.cloud`` and ``https://shelly-42-eu.shelly.cloud/``
+    are one server. Bound to the real class on purpose: tests replace the
+    module's ``ShellyCloudControl`` name with a fake.
+    """
+    if not left or not right:
+        return False
+    try:
+        return _ShellyCloudControlClass._normalise_base_url(
+            left
+        ) == _ShellyCloudControlClass._normalise_base_url(right)
+    except ValueError:
+        return False
+
 
 def _entry_unique_id(server_uri: str, auth_key: str) -> str:
     """Return the config entry's unique id for this server and key.
@@ -555,7 +576,7 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if other.entry_id == entry.entry_id:
                 continue
             if other.unique_id == new_unique_id or (
-                other.data.get(CONF_SERVER_URI) == server_uri
+                _same_server(other.data.get(CONF_SERVER_URI), server_uri)
                 and other.data.get(CONF_AUTH_KEY) == auth_key
             ):
                 return True
@@ -576,10 +597,10 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         update listener, asking the listener to do the reload instead — and
         this entry's listener (``_async_options_updated``) deliberately
         ignores ``entry.data`` writes, so a rotated OAuth token does not
-        rebuild every entity. The reload is scheduled rather than awaited:
-        a scheduled reload cannot raise into the flow for an entry that was
-        disabled or removed while the form sat open, so nothing is left
-        half-written.
+        rebuild every entity. The reload is scheduled rather than awaited,
+        exactly as the HA helper does it: it runs as its own task, so a setup
+        that fails after the credentials were saved is reported by the entry
+        rather than turned into a flow error.
         """
         if unique_id is None:
             self.hass.config_entries.async_update_entry(entry, data=data)
