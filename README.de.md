@@ -522,6 +522,32 @@ Bei Fehlern hilft es, Debug-Logging für `custom_components.shelly_cloud_diy` zu
 aktivieren (Einstellungen → Geräte & Dienste → Shelly Cloud DIY → Debug-
 Protokollierung aktivieren) und das Problem zu reproduzieren.
 
+### Plötzlich sind fast alle Geräte nicht verfügbar
+
+Werden auf einen Schlag fast alle Geräte der Integration „nicht verfügbar“,
+während die Integration selbst keinen Fehler zeigt, prüfe, ob Shelly dein
+**Konto auf einen anderen Cloud-Server umgezogen** hat. Das ist einem Nutzer
+passiert ([#71](https://github.com/notDIRK/shelly-cloud-diy-ha/issues/71)): Das
+Konto zog von einem `shelly-<n>-eu.shelly.cloud`-Host auf einen anderen, und der
+alte Host antwortete weiter — aber nur noch mit einem einzigen veralteten Gerät.
+Die Integration fragt den Server, den du beim Setup eingetragen hast, und kann
+den Umzug deshalb nicht selbst bemerken.
+
+1. Schau nach, welche Server-Adresse dort angezeigt wird, wo du den Schlüssel
+   herhast (siehe [Credentials besorgen](#credentials-besorgen)), und vergleiche
+   sie mit der beim Setup eingetragenen.
+2. Weicht sie ab, lösche den Eintrag **Shelly Cloud DIY** unter Einstellungen →
+   Geräte & Dienste und füge ihn mit der neuen Server-Adresse und dem Schlüssel
+   neu hinzu. Ein zweiter Eintrag neben dem alten ersetzt ihn nicht.
+   Einstellungen, die du an einzelnen Entitäten vorgenommen hast, musst du unter
+   Umständen neu setzen.
+
+Wird der Schlüssel aus der App als `invalid_token` abgelehnt, probiere den
+Schlüssel aus der **Weboberfläche** von Shelly (control.shelly.cloud,
+Benutzereinstellungen). Im selben Fall zeigte die App einen anderen Schlüssel als
+die Weboberfläche, und nur der aus der Weboberfläche funktionierte. Selbst
+nachstellen konnte ich das bisher nicht.
+
 ---
 
 ## Roadmap

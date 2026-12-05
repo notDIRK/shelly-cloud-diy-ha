@@ -494,6 +494,29 @@ For errors, enabling debug logging for `custom_components.shelly_cloud_diy`
 (Settings → Devices & Services → Shelly Cloud DIY → Enable debug logging)
 and reproducing the problem adds a useful timeline.
 
+### Most of your devices suddenly went unavailable
+
+If nearly every device of the integration goes unavailable at once while the
+integration itself shows no error, check whether Shelly has **moved your account
+to a different cloud server**. This has happened to a user
+([#71](https://github.com/notDIRK/shelly-cloud-diy-ha/issues/71)): the account
+moved from one `shelly-<n>-eu.shelly.cloud` host to another, and the old host
+kept answering — but with only a single stale device. The integration keeps
+asking the server you entered during setup, so it cannot tell on its own.
+
+1. Look up your current server address where you got the key (see
+   [Getting your credentials](#getting-your-credentials)) and compare it with the
+   one you entered during setup.
+2. If it differs, delete the **Shelly Cloud DIY** entry under Settings → Devices &
+   Services and add it again with the new server address and the key. Adding a
+   second entry next to the old one does not replace it. Settings you made on
+   individual entities may have to be redone.
+
+If the key from the app is rejected as `invalid_token`, try the key shown in the
+Shelly **web interface** (control.shelly.cloud, user settings). In the same case
+the app showed a different key than the web interface, and only the web
+interface key worked. I have not been able to reproduce this myself.
+
 ---
 
 ## Roadmap
