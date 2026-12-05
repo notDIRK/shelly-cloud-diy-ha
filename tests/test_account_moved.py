@@ -31,10 +31,12 @@ from custom_components.shelly_cloud_diy.api.cloud_control import (
 )
 from custom_components.shelly_cloud_diy.coordinator import ShellyCloudCoordinator
 from custom_components.shelly_cloud_diy.repair_issues import (
+    ACCOUNT_MOVED_MIN_FRACTION,
     ACCOUNT_MOVED_MIN_SECONDS,
     ACCOUNT_MOVED_MIN_STREAK,
     account_known_ids,
     account_moved_verdict,
+    is_account_moved_absence,
 )
 
 SERVER = "shelly-50-eu.shelly.cloud"
@@ -76,7 +78,47 @@ def test_an_empty_selection_expects_nothing() -> None:
     assert account_known_ids(FLEET, set(), False) == set()
 
 
-# ── Part B: the pure verdict ──────────────────────────────────────────
+# ── Part B: the absence rule (its own, not is_mass_absence) ───────────
+
+
+def test_rule_small_fleet_three_of_four_fires() -> None:
+    """#71's shape on a four-device account: one stale device left."""
+    assert is_account_moved_absence(_ids(3), _ids(4)) is True
+
+
+def test_rule_small_fleet_two_of_four_does_not() -> None:
+    """Negative control of the test above: one device fewer missing."""
+    assert is_account_moved_absence(_ids(2), _ids(4)) is False
+
+
+def test_rule_single_device_entry_never_fires() -> None:
+    """One known, one missing: indistinguishable from a removed device."""
+    assert is_account_moved_absence(_ids(1), _ids(1)) is False
+
+
+def test_rule_two_device_entry_fires_only_when_both_are_gone() -> None:
+    assert is_account_moved_absence(_ids(2), _ids(2)) is True
+    assert is_account_moved_absence(_ids(1), _ids(2)) is False
+
+
+def test_rule_large_fleet_thirty_of_hundred_does_not() -> None:
+    assert is_account_moved_absence(_ids(30), _ids(100)) is False
+
+
+def test_rule_large_fleet_boundary() -> None:
+    assert is_account_moved_absence(_ids(75), _ids(100)) is True
+    assert is_account_moved_absence(_ids(74), _ids(100)) is False
+
+
+def test_rule_ignores_missing_ids_that_are_not_known() -> None:
+    assert is_account_moved_absence(_ids(3, "zz"), _ids(4)) is False
+
+
+def test_rule_fraction_matches_constant() -> None:
+    assert ACCOUNT_MOVED_MIN_FRACTION == 0.75
+
+
+# ── Part B2: the pure verdict ─────────────────────────────────────────
 
 NOW = 1_000_000.0
 
@@ -208,6 +250,19 @@ def test_the_reported_case_raises_the_card(monkeypatch) -> None:
     }
 
 
+def test_three_of_four_raises_the_card(monkeypatch) -> None:
+    d = _Driver(monkeypatch, registered=_ids(4))
+    d.polls({"dev003"}, HOUR_OF_POLLS)
+    assert d.sink.raised == {"missing": "3", "known": "4", "server_uri": SERVER}
+
+
+def test_two_of_four_raises_nothing(monkeypatch) -> None:
+    """Negative control of the test above: one device more still reports."""
+    d = _Driver(monkeypatch, registered=_ids(4))
+    d.polls({"dev002", "dev003"}, HOUR_OF_POLLS)
+    assert d.sink.calls == []
+
+
 def test_one_device_missing_in_a_large_fleet_raises_nothing(monkeypatch) -> None:
     d = _Driver(monkeypatch)
     d.polls(ONE_GONE, HOUR_OF_POLLS)
@@ -251,8 +306,8 @@ def test_a_changing_count_updates_the_card_in_place(monkeypatch) -> None:
 
 
 def test_deselected_leftovers_do_not_count(monkeypatch) -> None:
-    """Ten devices selected and all reporting; ten deselected rows linger."""
-    selected = _ids(10)
+    """Four devices selected and all reporting; sixteen deselected rows linger."""
+    selected = _ids(4)
     d = _Driver(
         monkeypatch, options={"enabled_devices": sorted(selected)}
     )
@@ -262,7 +317,7 @@ def test_deselected_leftovers_do_not_count(monkeypatch) -> None:
 
 def test_without_a_selection_the_same_leftovers_do_count(monkeypatch) -> None:
     """Negative control of the test above: only the selection is removed."""
-    selected = _ids(10)
+    selected = _ids(4)
     d = _Driver(monkeypatch, options={})
     d.polls(selected, HOUR_OF_POLLS * 2)
     assert d.sink.kinds == ["create"]

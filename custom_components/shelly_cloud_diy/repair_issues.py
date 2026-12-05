@@ -33,6 +33,7 @@ otherwise clobber the first account's card.
 """
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
@@ -81,6 +82,20 @@ MISSING_DEVICE_MIN_SECONDS = 86400.0
 # 60 s maximum an hour is 60 polls, at the 5 s default 720.
 ACCOUNT_MOVED_MIN_STREAK = 10
 ACCOUNT_MOVED_MIN_SECONDS = 3600.0
+
+# Share of the known devices that has to be missing. Deliberately NOT
+# is_mass_absence: that guard exists to keep the orphan and missing-device
+# checks from ACCUSING devices, so its absolute floor (more than five) never
+# fires for a small fleet — and #71's shape on a four-device account is three
+# missing and one stale left. Three quarters is far above what a single sold
+# device or one offline BLU gateway takes out of any fleet bigger than a
+# handful, and still reached by a server move that leaves a remnant behind.
+ACCOUNT_MOVED_MIN_FRACTION = 0.75
+
+# An entry with one known device never gets the card: one device missing
+# from a one-device account cannot be told apart from that device having
+# been removed.
+ACCOUNT_MOVED_MIN_KNOWN = 2
 
 # At most this many device ids are listed in the repair card; the rest are
 # summarised as a count so the card cannot render a 130-character id blob.
@@ -210,6 +225,18 @@ def account_known_ids(
     return registered & selection
 
 
+def is_account_moved_absence(missing: set[str], known: set[str]) -> bool:
+    """True if enough of the known devices are missing to suspect the server.
+
+    Its own rule rather than ``is_mass_absence``, see
+    ACCOUNT_MOVED_MIN_FRACTION.
+    """
+    if len(known) < ACCOUNT_MOVED_MIN_KNOWN:
+        return False
+    missing = missing & known
+    return len(missing) >= math.ceil(ACCOUNT_MOVED_MIN_FRACTION * len(known))
+
+
 def account_moved_verdict(
     streak: int,
     streak_started: float | None,
@@ -220,11 +247,11 @@ def account_moved_verdict(
     """True when most known devices have been absent long enough to report.
 
     ``streak`` and ``streak_started`` describe the run of consecutive
-    successful polls on which the mass-absence condition held. The condition
+    successful polls on which ``is_account_moved_absence`` held. The condition
     is re-checked on the current sets as well, so a poll that brought the
     devices back can never be reported, whatever the counters say.
     """
-    if not is_mass_absence(missing, known):
+    if not is_account_moved_absence(missing, known):
         return False
     return (
         streak >= ACCOUNT_MOVED_MIN_STREAK

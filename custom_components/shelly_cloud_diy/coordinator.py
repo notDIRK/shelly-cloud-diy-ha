@@ -93,6 +93,7 @@ from .repair_issues import (
     async_manage_rate_limit_issue,
     async_manage_relay_fault_issue,
     compute_missing_devices,
+    is_account_moved_absence,
     is_mass_absence,
     missing_devices_verdict,
     rate_limit_verdict,
@@ -1445,7 +1446,7 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         missing = known - seen
         now = time.monotonic()
 
-        if is_mass_absence(missing, known):
+        if is_account_moved_absence(missing, known):
             if self._moved_since is None:
                 self._moved_since = now
             self._moved_streak += 1
