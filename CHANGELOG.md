@@ -9,7 +9,7 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## v0.18.3 — unreleased
+## v0.18.3 — 2026-12-05
 
 - **New: a repair hint when Shelly moves your account to another cloud
   server.** The old server can keep answering with the same key but with only
