@@ -9,6 +9,21 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.3 — unreleased
+
+- **New: a repair hint when Shelly moves your account to another cloud
+  server.** The old server can keep answering with the same key but with only
+  a stale remnant of your devices, so almost everything went unavailable
+  without any error. When most of the devices Home Assistant knows for an
+  entry have not been reported for over an hour while the poll still
+  succeeds, a repair card now says so, shows the configured server and tells
+  you where to compare it. It clears by itself once the devices report again.
+  Reported by @abx7046 in #71.
+- **New: Reconfigure.** Settings → Devices & services → Shelly Cloud DIY →
+  ⋮ → Reconfigure changes the server address and the cloud key of an
+  existing entry in place. Devices, entities and settings stay; before this
+  the only way out of a server move was to delete the entry and add it again.
+
 ## v0.18.2 — 2026-11-21
 
 - **Fix: Gen1 measurements no longer drop to "unavailable" while fresh
