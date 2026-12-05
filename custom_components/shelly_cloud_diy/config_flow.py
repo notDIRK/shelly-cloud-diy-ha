@@ -541,6 +541,55 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
+    def _pair_taken_by_other_entry(
+        self, entry: ConfigEntry, server_uri: str, auth_key: str
+    ) -> bool:
+        """True if another entry already polls this key on this server.
+
+        Compares the unique id AND the stored pair, for the same reason as
+        ``async_step_user``: entries from before #52 carry the bare server
+        URI as their id.
+        """
+        new_unique_id = _entry_unique_id(server_uri, auth_key)
+        for other in self._async_current_entries(include_ignore=False):
+            if other.entry_id == entry.entry_id:
+                continue
+            if other.unique_id == new_unique_id or (
+                other.data.get(CONF_SERVER_URI) == server_uri
+                and other.data.get(CONF_AUTH_KEY) == auth_key
+            ):
+                return True
+        return False
+
+    def _update_reload_abort(
+        self,
+        entry: ConfigEntry,
+        *,
+        reason: str,
+        data: dict[str, Any],
+        unique_id: str | None = None,
+    ) -> FlowResult:
+        """Write the entry, schedule its reload and end the flow.
+
+        The body of ``async_update_reload_and_abort``, spelled out. Newer HA
+        logs a usage report when that helper is used on an entry with an
+        update listener, asking the listener to do the reload instead — and
+        this entry's listener (``_async_options_updated``) deliberately
+        ignores ``entry.data`` writes, so a rotated OAuth token does not
+        rebuild every entity. The reload is scheduled rather than awaited:
+        a scheduled reload cannot raise into the flow for an entry that was
+        disabled or removed while the form sat open, so nothing is left
+        half-written.
+        """
+        if unique_id is None:
+            self.hass.config_entries.async_update_entry(entry, data=data)
+        else:
+            self.hass.config_entries.async_update_entry(
+                entry, unique_id=unique_id, data=data
+            )
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason=reason)
+
     async def async_step_reauth(
         self, entry_data: dict[str, Any]
     ) -> FlowResult:
@@ -575,11 +624,7 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass, entry.data[CONF_SERVER_URI], user_input
             )
             if token is not None:
-                # The one call that writes, reloads and ends the flow. Doing
-                # the three by hand leaves a written token behind if the
-                # reload raises — which it does for an entry that was
-                # disabled or removed while this form sat open.
-                return self.async_update_reload_and_abort(
+                return self._update_reload_abort(
                     entry,
                     data={**entry.data, CONF_OAUTH_TOKEN: token_to_storage(token)},
                     reason="reauth_successful",
@@ -620,16 +665,23 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self.hass, server_uri, auth_key, "reauth"
                 )
                 if not errors:
-                    self.hass.config_entries.async_update_entry(
+                    # The unique id embeds the server URI and a digest of
+                    # the key, so a new server or a new key leaves it
+                    # describing a pair the entry no longer has. Rewritten
+                    # here like in reconfigure, with the same guard against
+                    # taking over another entry's pair.
+                    if self._pair_taken_by_other_entry(entry, server_uri, auth_key):
+                        return self.async_abort(reason="already_configured")
+                    return self._update_reload_abort(
                         entry,
+                        unique_id=_entry_unique_id(server_uri, auth_key),
                         data={
                             **entry.data,
                             CONF_AUTH_KEY: auth_key,
                             CONF_SERVER_URI: server_uri,
                         },
+                        reason="reauth_successful",
                     )
-                    await self.hass.config_entries.async_reload(entry.entry_id)
-                    return self.async_abort(reason="reauth_successful")
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -667,43 +719,21 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self.hass, server_uri, auth_key, "reconfigure"
                 )
             if not errors:
-                new_unique_id = _entry_unique_id(server_uri, auth_key)
-                for other in self._async_current_entries(include_ignore=False):
-                    if other.entry_id == entry.entry_id:
-                        continue
-                    # The stored pair as well as the id, for the same reason
-                    # as in ``async_step_user``: entries from before #52 carry
-                    # the bare server URI as their id.
-                    if other.unique_id == new_unique_id or (
-                        other.data.get(CONF_SERVER_URI) == server_uri
-                        and other.data.get(CONF_AUTH_KEY) == auth_key
-                    ):
-                        return self.async_abort(reason="already_configured")
+                if self._pair_taken_by_other_entry(entry, server_uri, auth_key):
+                    return self.async_abort(reason="already_configured")
                 # Only the two fields of this form change; the cloud-control
                 # token and everything else in ``entry.data`` are carried
                 # over.
-                #
-                # Deliberately NOT ``async_update_reload_and_abort``: from HA
-                # 2026.x that helper reports an entry with an update listener
-                # (this one has ``_async_options_updated``), announced to
-                # break in 2026.12. The listener cannot do the reload either,
-                # because it ignores ``entry.data`` writes on purpose (a
-                # rotated OAuth token must not reload the entry). So this is
-                # the helper's own body, spelled out: write, schedule the
-                # reload — which, unlike an awaited ``async_reload``, cannot
-                # raise into the flow for an entry disabled meanwhile — and
-                # end the flow.
-                self.hass.config_entries.async_update_entry(
+                return self._update_reload_abort(
                     entry,
-                    unique_id=new_unique_id,
+                    unique_id=_entry_unique_id(server_uri, auth_key),
                     data={
                         **entry.data,
                         CONF_AUTH_KEY: auth_key,
                         CONF_SERVER_URI: server_uri,
                     },
+                    reason="reconfigure_successful",
                 )
-                self.hass.config_entries.async_schedule_reload(entry.entry_id)
-                return self.async_abort(reason="reconfigure_successful")
 
         return self.async_show_form(
             step_id="reconfigure",

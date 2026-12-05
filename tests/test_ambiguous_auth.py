@@ -280,9 +280,12 @@ class _FlowEntry:
         self.data = {"auth_key": "NOTAREALKEY-shouldneverappear",
                      "server_uri": SERVER}
         self.options: dict[str, Any] = {}
+        self.unique_id = SERVER     # an entry from before #52
 
 
-def _flow(entry: _FlowEntry, monkeypatch, *, accepts: bool = True):
+def _flow(
+    entry: _FlowEntry, monkeypatch, *, accepts: bool = True, others=(),
+):
     from custom_components.shelly_cloud_diy import config_flow
 
     class _Api:
@@ -305,6 +308,8 @@ def _flow(entry: _FlowEntry, monkeypatch, *, accepts: bool = True):
     def _update(config_entry, **kwargs):
         if "data" in kwargs:
             config_entry.data = dict(kwargs["data"])
+        if "unique_id" in kwargs:
+            config_entry.unique_id = kwargs["unique_id"]
 
     async def _reload(entry_id):
         reloads.append(entry_id)
@@ -315,9 +320,11 @@ def _flow(entry: _FlowEntry, monkeypatch, *, accepts: bool = True):
             async_get_entry=lambda entry_id: entry,
             async_update_entry=_update,
             async_reload=_reload,
+            async_schedule_reload=reloads.append,
         )
     )
     flow.context = {"entry_id": entry.entry_id}
+    flow._async_current_entries = lambda include_ignore=True: [entry, *others]
     return flow, seen, reloads
 
 
@@ -351,6 +358,48 @@ def test_a_changed_server_uri_is_validated_and_stored(monkeypatch) -> None:
     assert entry.data["server_uri"] == OTHER_SERVER
     assert entry.data["auth_key"] == FAKE_NEW_KEY
     assert reloads == ["e1"]
+
+
+def test_a_changed_server_uri_also_rewrites_the_unique_id(monkeypatch) -> None:
+    """The id embeds the server URI; a stale one describes a pair gone (#71)."""
+    from custom_components.shelly_cloud_diy import config_flow
+
+    entry = _FlowEntry()
+    flow, _seen, _reloads = _flow(entry, monkeypatch)
+
+    asyncio.run(
+        flow.async_step_reauth_confirm(
+            {"auth_key": FAKE_NEW_KEY, "server_uri": OTHER_SERVER}
+        )
+    )
+
+    assert entry.unique_id == config_flow._entry_unique_id(
+        OTHER_SERVER, FAKE_NEW_KEY
+    )
+
+
+def test_reauth_onto_another_entrys_pair_is_refused(monkeypatch) -> None:
+    """Negative control of the test above: only a second entry is added."""
+    from custom_components.shelly_cloud_diy import config_flow
+
+    entry = _FlowEntry()
+    before = (dict(entry.data), entry.unique_id)
+    other = SimpleNamespace(
+        entry_id="e2",
+        unique_id=config_flow._entry_unique_id(OTHER_SERVER, FAKE_NEW_KEY),
+        data={"server_uri": OTHER_SERVER},
+    )
+    flow, _seen, reloads = _flow(entry, monkeypatch, others=[other])
+
+    result = asyncio.run(
+        flow.async_step_reauth_confirm(
+            {"auth_key": FAKE_NEW_KEY, "server_uri": OTHER_SERVER}
+        )
+    )
+
+    assert result["reason"] == "already_configured"
+    assert (entry.data, entry.unique_id) == before
+    assert reloads == []
 
 
 def test_an_empty_server_uri_falls_back_to_the_stored_one(monkeypatch) -> None:

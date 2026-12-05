@@ -210,3 +210,56 @@ def test_an_empty_key_is_asked_for_again(monkeypatch) -> None:
     assert result["errors"] == {"auth_key": "required"}
     assert seen == []
     assert reloads == []
+
+
+# ── The shared write-and-reload path ─────────────────────────────────
+
+
+def _forbid_the_reporting_helper(monkeypatch) -> None:
+    """Newer HA logs a usage report for this helper on entries with an
+    update listener; none of the flows may reach it."""
+
+    def _boom(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("async_update_reload_and_abort was used")
+
+    monkeypatch.setattr(
+        config_flow.ShellyCloudDiyConfigFlow,
+        "async_update_reload_and_abort",
+        _boom,
+    )
+
+
+def test_reconfigure_does_not_use_the_reporting_helper(monkeypatch) -> None:
+    _forbid_the_reporting_helper(monkeypatch)
+    entry = _Entry("e1", OLD_SERVER, KEY)
+    flow, _seen, reloads = _flow(monkeypatch, entry)
+
+    assert _submit(flow)["reason"] == "reconfigure_successful"
+    assert reloads == ["e1"]
+
+
+def test_cloud_control_reauth_stores_the_token_and_schedules_a_reload(
+    monkeypatch,
+) -> None:
+    _forbid_the_reporting_helper(monkeypatch)
+    entry = _Entry("e1", OLD_SERVER, KEY)
+    flow, _seen, reloads = _flow(monkeypatch, entry)
+    flow.hass.config_entries.async_get_entry = lambda entry_id: entry
+    new_token = {"stub": "FAKE-renewed-stub"}
+
+    async def _sign_in(hass, server_uri, user_input):
+        return new_token, {}
+
+    monkeypatch.setattr(config_flow, "_async_sign_in", _sign_in)
+    monkeypatch.setattr(config_flow, "token_to_storage", lambda token: token)
+
+    result = asyncio.run(
+        flow.async_step_reauth_cloud_control({"email": "x", "password": "y"})
+    )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["oauth_token"] == new_token
+    assert entry.data["auth_key"] == KEY, "the poll credential is untouched"
+    assert entry.unique_id == config_flow._entry_unique_id(OLD_SERVER, KEY)
+    assert reloads == ["e1"]
