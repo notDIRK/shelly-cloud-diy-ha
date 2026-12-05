@@ -56,6 +56,7 @@ from .const import (
     CONF_OFFLINE_AFTER,
     CONF_POLL_INTERVAL,
     CONF_RELAY_FAULT_DETECTION,
+    CONF_SERVER_URI,
     DEVICE_HEALTH_DETECTION_DEFAULT,
     DEVICE_HEALTH_FIRMWARE_DEFAULT,
     DOMAIN,
@@ -84,6 +85,9 @@ from .relay_fault import (
     relay_fault_verdict,
 )
 from .repair_issues import (
+    account_known_ids,
+    account_moved_verdict,
+    async_manage_account_moved_issue,
     async_manage_device_health_issue,
     async_manage_missing_devices_issue,
     async_manage_rate_limit_issue,
@@ -93,7 +97,7 @@ from .repair_issues import (
     missing_devices_verdict,
     rate_limit_verdict,
 )
-from .utils.registry import async_get_own_device
+from .utils.registry import async_get_own_device, entry_shelly_ids
 
 # When an unexplained 401/403 stops being "the cloud is having a minute" and
 # becomes "ask the user for a new key". BOTH gates must pass: a poll every 5 s
@@ -586,6 +590,13 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # existing card for a full day and destroy the user's "Ignore".
         self._missing_streak: dict[str, int] = {}
         self._missing_since: dict[str, float] = {}
+        # Server-move bookkeeping (#71). Unlike the per-device maps above
+        # this is ONE streak for the whole entry: the symptom is that most of
+        # the fleet is gone at once, and a poll on which that stops being
+        # true ends the episode.
+        self._moved_streak = 0
+        self._moved_since: float | None = None
+        self._moved_reported = False
         # Relay-fault bookkeeping, keyed per (device_id, channel) because a
         # 2PM can have one welded contact and one healthy one. Streaks count
         # consecutive polls where the channel reported "open, but drawing
@@ -1205,6 +1216,10 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._note_poll_not_rate_limited()
         self._note_auth_ok()
         self._evaluate_missing_devices(set(new_devices))
+        # ``new_devices`` is the UNFILTERED answer — every id in
+        # ``devices_status``, whatever the user selected — which is what the
+        # server-move check has to compare against.
+        self._evaluate_account_moved(set(new_devices))
         # Reads ``self.devices``, so it must stay below the assignment above.
         self._evaluate_relay_faults(now)
         self._evaluate_device_health(now)
@@ -1383,6 +1398,89 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             active=active,
             missing=reportable,
             names=self._display_names(reportable),
+        )
+
+    def _device_selection(self) -> set[str] | None:
+        """Return the explicit device selection, ``None`` if there is none.
+
+        Unlike ``_explicit_enabled_ids`` this keeps "no selection list" apart
+        from "an empty selection": the first means every device is wanted,
+        the second that none is.
+        """
+        raw = self._options.get(CONF_ENABLED_DEVICES)
+        if isinstance(raw, list):
+            return {d for d in raw if isinstance(d, str)}
+        return None
+
+    def _registered_shelly_ids(self) -> set[str]:
+        """Shelly ids of the enabled HA devices this entry owns.
+
+        Read from the device registry on every successful poll: the registry
+        is the one record of the fleet that the cloud cannot rewrite, and it
+        survives a restart — after which the poll alone would take the stale
+        remnant for the whole account.
+        """
+        return entry_shelly_ids(dr.async_get(self.hass), self._entry.entry_id)
+
+    def _evaluate_account_moved(self, seen: set[str]) -> None:
+        """Notice when the cloud stops reporting most of this entry's devices.
+
+        Shelly can move an account to another cloud server; the old one can
+        then keep answering the poll with the same key, but with a stale
+        remnant of the fleet. Nothing fails, so nothing else would say a
+        word (#71). There is no documented way to ask which server an
+        account lives on, so the symptom is detected instead: the devices
+        Home Assistant has registered for this entry, measured against what
+        the poll returns.
+
+        Only reachable on a successful poll — every failure branch of
+        ``_async_update_data`` raises before this runs — so the streak counts
+        successful polls and a failed one neither extends nor ends it.
+        """
+        known = account_known_ids(
+            self._registered_shelly_ids(),
+            self._device_selection(),
+            self.create_all_initially,
+        )
+        missing = known - seen
+        now = time.monotonic()
+
+        if is_mass_absence(missing, known):
+            if self._moved_since is None:
+                self._moved_since = now
+            self._moved_streak += 1
+        else:
+            self._moved_streak = 0
+            self._moved_since = None
+
+        active = account_moved_verdict(
+            self._moved_streak, self._moved_since, now, missing, known
+        )
+        # Only the card and the log line name the server, and only when
+        # there is something to say.
+        server_uri = self._entry.data.get(CONF_SERVER_URI, "") if active else ""
+        if active and not self._moved_reported:
+            _LOGGER.warning(
+                "Shelly Cloud (%s) has not reported %d of the %d devices "
+                "registered for this entry for %.0f s although the poll "
+                "succeeds; the account may have been moved to another "
+                "cloud server",
+                server_uri,
+                len(missing),
+                len(known),
+                now - (self._moved_since or now),
+            )
+        elif not active and self._moved_reported:
+            _LOGGER.info("Shelly Cloud reports this entry's devices again")
+        self._moved_reported = active
+
+        async_manage_account_moved_issue(
+            self.hass,
+            self._entry,
+            active=active,
+            missing_count=len(missing),
+            known_count=len(known),
+            server_uri=server_uri,
         )
 
     def _display_names(self, ids: set[str]) -> dict[str, str]:

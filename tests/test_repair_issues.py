@@ -62,11 +62,13 @@ _EXPECTED_ISSUE_KEYS = {
     "history_import_failed",
     "relay_fault",
     "device_health",
+    "account_moved",
 }
 
 # Everything the async_manage_* wrappers actually supply as placeholders.
 _SUPPLIED_PLACEHOLDERS = {
     "entry_title", "count", "device_ids", "devices", "summary",
+    "missing", "known", "server_uri",
 }
 
 
