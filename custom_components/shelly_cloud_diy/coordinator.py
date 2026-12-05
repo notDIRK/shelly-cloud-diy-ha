@@ -56,6 +56,7 @@ from .const import (
     CONF_OFFLINE_AFTER,
     CONF_POLL_INTERVAL,
     CONF_RELAY_FAULT_DETECTION,
+    CONF_SERVER_URI,
     DEVICE_HEALTH_DETECTION_DEFAULT,
     DEVICE_HEALTH_FIRMWARE_DEFAULT,
     DOMAIN,
@@ -84,16 +85,20 @@ from .relay_fault import (
     relay_fault_verdict,
 )
 from .repair_issues import (
+    account_known_ids,
+    account_moved_verdict,
+    async_manage_account_moved_issue,
     async_manage_device_health_issue,
     async_manage_missing_devices_issue,
     async_manage_rate_limit_issue,
     async_manage_relay_fault_issue,
     compute_missing_devices,
+    is_account_moved_absence,
     is_mass_absence,
     missing_devices_verdict,
     rate_limit_verdict,
 )
-from .utils.registry import async_get_own_device
+from .utils.registry import async_get_own_device, entry_shelly_ids
 
 # When an unexplained 401/403 stops being "the cloud is having a minute" and
 # becomes "ask the user for a new key". BOTH gates must pass: a poll every 5 s
@@ -586,6 +591,13 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # existing card for a full day and destroy the user's "Ignore".
         self._missing_streak: dict[str, int] = {}
         self._missing_since: dict[str, float] = {}
+        # Server-move bookkeeping (#71). Unlike the per-device maps above
+        # this is ONE streak for the whole entry: the symptom is that most of
+        # the fleet is gone at once, and a poll on which that stops being
+        # true ends the episode.
+        self._moved_streak = 0
+        self._moved_since: float | None = None
+        self._moved_reported = False
         # Relay-fault bookkeeping, keyed per (device_id, channel) because a
         # 2PM can have one welded contact and one healthy one. Streaks count
         # consecutive polls where the channel reported "open, but drawing
@@ -1204,7 +1216,15 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # not a sustained rate limit.
         self._note_poll_not_rate_limited()
         self._note_auth_ok()
-        self._evaluate_missing_devices(set(new_devices))
+        # ``new_devices`` is the UNFILTERED answer — every id in
+        # ``devices_status``, whatever the user selected — which is what the
+        # server-move check has to compare against. It runs first, because
+        # while its condition holds the per-device card stays out of the
+        # way: one cause, one card.
+        account_moved = self._evaluate_account_moved(set(new_devices))
+        self._evaluate_missing_devices(
+            set(new_devices), suppress=account_moved
+        )
         # Reads ``self.devices``, so it must stay below the assignment above.
         self._evaluate_relay_faults(now)
         self._evaluate_device_health(now)
@@ -1324,11 +1344,18 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return {d for d in raw if isinstance(d, str)}
         return set()
 
-    def _evaluate_missing_devices(self, seen: set[str]) -> None:
+    def _evaluate_missing_devices(
+        self, seen: set[str], *, suppress: bool = False
+    ) -> None:
         """Track enabled device ids the cloud never reports back.
 
         Only reachable on a successful poll — the failure branches raise
         before this runs — so the streak counts successful polls.
+
+        ``suppress`` is set while the server-move condition holds (#71).
+        The bookkeeping still runs, but the card is neither raised nor
+        touched: the account-wide card explains these ids already, and
+        deleting a raised per-device card would discard the user's Ignore.
         """
         enabled = self._explicit_enabled_ids()
         missing = compute_missing_devices(
@@ -1373,6 +1400,8 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # clear their individual 24 h gates together and land in
         # ``reportable`` together, where the guard still catches them.
         active = bool(reportable) and not is_mass_absence(reportable, enabled)
+        if suppress:
+            return
 
         # Replacing an already-raised issue with new placeholders is an
         # in-place upsert; it preserves the user's "Ignore". Never delete
@@ -1384,6 +1413,101 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             missing=reportable,
             names=self._display_names(reportable),
         )
+
+    def _device_selection(self) -> set[str] | None:
+        """Return the explicit device selection, ``None`` if there is none.
+
+        Unlike ``_explicit_enabled_ids`` this keeps "no selection list" apart
+        from "an empty selection": the first means every device is wanted,
+        the second that none is.
+        """
+        raw = self._options.get(CONF_ENABLED_DEVICES)
+        if isinstance(raw, list):
+            return {d for d in raw if isinstance(d, str)}
+        return None
+
+    def _registered_shelly_ids(self) -> set[str]:
+        """Shelly ids of the enabled HA devices this entry owns.
+
+        Read from the device registry on every successful poll: the registry
+        is the one record of the fleet that the cloud cannot rewrite, and it
+        survives a restart — after which the poll alone would take the stale
+        remnant for the whole account.
+        """
+        return entry_shelly_ids(dr.async_get(self.hass), self._entry.entry_id)
+
+    def _evaluate_account_moved(self, seen: set[str]) -> bool:
+        """Notice when the cloud stops reporting most of this entry's devices.
+
+        Shelly can move an account to another cloud server; the old one can
+        then keep answering the poll with the same key, but with a stale
+        remnant of the fleet. Nothing fails, so nothing else would say a
+        word (#71). There is no documented way to ask which server an
+        account lives on, so the symptom is detected instead: the devices
+        Home Assistant has registered for this entry, measured against what
+        the poll returns.
+
+        Only reachable on a successful poll — every failure branch of
+        ``_async_update_data`` raises before this runs — so the streak counts
+        successful polls and a failed one neither extends nor ends it.
+
+        Returns whether the absence condition holds on this poll, matured
+        or not, so the per-device card can stand aside for it.
+        """
+        known = account_known_ids(
+            self._registered_shelly_ids(),
+            self._device_selection(),
+            self.create_all_initially,
+        )
+        missing = known - seen
+        now = time.monotonic()
+
+        condition = is_account_moved_absence(missing, known)
+        if condition:
+            if self._moved_since is None:
+                self._moved_since = now
+            self._moved_streak += 1
+        else:
+            self._moved_streak = 0
+            self._moved_since = None
+
+        active = account_moved_verdict(
+            self._moved_streak, self._moved_since, now, missing, known
+        )
+        # Only the card and the log line name the server, and only when
+        # there is something to say.
+        server_uri = self._entry.data.get(CONF_SERVER_URI, "") if active else ""
+        if active and not self._moved_reported:
+            _LOGGER.warning(
+                "Shelly Cloud (%s) has not reported %d of the %d devices "
+                "registered for this entry for %.0f s although the poll "
+                "succeeds; the account may have been moved to another "
+                "cloud server",
+                server_uri,
+                len(missing),
+                len(known),
+                now - (self._moved_since or now),
+            )
+        elif not active and self._moved_reported:
+            _LOGGER.info("Shelly Cloud reports this entry's devices again")
+        self._moved_reported = active
+
+        # Three outcomes, not two. Deleting is reserved for a poll on which
+        # the condition is FALSE — the devices are back. A poll on which it
+        # holds but has not served its hour yet must leave an existing card
+        # alone: after every reload or restart the streak starts at zero, and
+        # deleting there would discard the Ignore the issue registry keeps on
+        # the issue itself, only to raise the card un-ignored an hour later.
+        if active or not condition:
+            async_manage_account_moved_issue(
+                self.hass,
+                self._entry,
+                active=active,
+                missing_count=len(missing),
+                known_count=len(known),
+                server_uri=server_uri,
+            )
+        return condition
 
     def _display_names(self, ids: set[str]) -> dict[str, str]:
         """Best-effort human labels for ``ids``, for the repair card.

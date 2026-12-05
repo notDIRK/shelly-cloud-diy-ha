@@ -530,17 +530,29 @@ während die Integration selbst keinen Fehler zeigt, prüfe, ob Shelly dein
 passiert ([#71](https://github.com/notDIRK/shelly-cloud-diy-ha/issues/71)): Das
 Konto zog von einem `shelly-<n>-eu.shelly.cloud`-Host auf einen anderen, und der
 alte Host antwortete weiter — aber nur noch mit einem einzigen veralteten Gerät.
-Die Integration fragt den Server, den du beim Setup eingetragen hast, und kann
-den Umzug deshalb nicht selbst bemerken.
+Die Integration fragt den Server, den du beim Setup eingetragen hast. Einen
+dokumentierten Weg, Shelly nach dem Server eines Kontos zu fragen, gibt es
+nicht; die Integration achtet deshalb auf das Symptom: Meldet Shelly Cloud drei
+Viertel der Geräte, die Home Assistant für einen Eintrag kennt (bei einem
+Eintrag mit zwei bis vier Geräten alle bis auf eines), **seit über einer
+Stunde** nicht mehr, obwohl die Verbindung funktioniert, erscheint unter
+Einstellungen → System → Reparaturen ein Hinweis mit dem eingetragenen Server.
+Er verschwindet von selbst, sobald sich die Geräte wieder melden.
 
 1. Schau nach, welche Server-Adresse dort angezeigt wird, wo du den Schlüssel
    herhast (siehe [Credentials besorgen](#credentials-besorgen)), und vergleiche
-   sie mit der beim Setup eingetragenen.
-2. Weicht sie ab, lösche den Eintrag **Shelly Cloud DIY** unter Einstellungen →
-   Geräte & Dienste und füge ihn mit der neuen Server-Adresse und dem Schlüssel
-   neu hinzu. Ein zweiter Eintrag neben dem alten ersetzt ihn nicht.
-   Einstellungen, die du an einzelnen Entitäten vorgenommen hast, musst du unter
-   Umständen neu setzen.
+   sie mit der im Hinweis genannten (oder der beim Setup eingetragenen).
+2. Weicht sie ab, öffne Einstellungen → Geräte & Dienste → **Shelly Cloud DIY**
+   → ⋮ → **Neu konfigurieren** und trag die neue Server-Adresse zusammen mit dem
+   Schlüssel ein. Der Eintrag wird an Ort und Stelle geändert: Geräte,
+   Entitäten und deine Einstellungen daran bleiben erhalten. Füge das Konto
+   nicht ein zweites Mal hinzu — ein zweiter Eintrag neben dem alten ersetzt
+   ihn nicht.
+
+Hast du absichtlich viele Geräte aus deinem Shelly-Konto entfernt, kann
+derselbe Hinweis erscheinen; führe dann stattdessen die Aktion **Shelly-Geräte
+finden, die nicht mehr in deinem Konto sind** aus, um zu sehen, welche
+Home-Assistant-Geräte übrig bleiben.
 
 Wird der Schlüssel aus der App als `invalid_token` abgelehnt, probiere den
 Schlüssel aus der **Weboberfläche** von Shelly (control.shelly.cloud,

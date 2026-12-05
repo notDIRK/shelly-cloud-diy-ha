@@ -40,6 +40,8 @@ def _inert_repair_issues(monkeypatch):
         "async_manage_rate_limit_issue": lambda hass, entry, *, active: None,
         "async_manage_missing_devices_issue":
             lambda hass, entry, *, active, missing, names: None,
+        "async_manage_account_moved_issue":
+            lambda hass, entry, *, active, missing_count, known_count, server_uri: None,
         "async_manage_relay_fault_issue":
             lambda hass, entry, *, active, faults, names: None,
         "async_manage_device_health_issue":
@@ -100,6 +102,12 @@ def _coordinator() -> ShellyCloudCoordinator:
     coord._rate_limit_reported = False
     coord._missing_streak = {}
     coord._missing_since = {}
+    coord._moved_streak = 0
+    coord._moved_since = None
+    coord._moved_reported = False
+    # The server-move check reads the HA device registry; an empty one keeps
+    # it silent here. Its behaviour is covered in test_repair_issues.py.
+    coord._registered_shelly_ids = lambda: set()
     coord._relay_fault_streak = {}
     coord._relay_fault_since = {}
     coord._relay_healthy_since = {}

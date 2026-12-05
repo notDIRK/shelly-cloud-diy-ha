@@ -16,11 +16,13 @@ non-reserved filename sidesteps the platform contract entirely at zero
 cost; if a real fix flow is ever wanted, add a proper ``repairs.py``
 exposing ``async_create_fix_flow`` at that point.
 
-All five issues are informational and non-persistent. None of them can
+All six issues are informational and non-persistent. None of them can
 be resolved by an in-process button press — a sustained rate limit, a
 device that vanished from the Shelly account, an unreachable local
-gateway, a welded relay contact and a device running hot or short of
-memory are all resolved outside Home Assistant — so a confirm-only Fix
+gateway, a welded relay contact, a device running hot or short of
+memory and an account Shelly moved to another cloud server are all
+resolved outside Home Assistant (the last one through the Reconfigure
+dialog, which is its own flow and not a repair) — so a confirm-only Fix
 button would lie to the user and the card would simply reappear on the
 next poll. Every condition is re-derived from live polling (or the next
 sync cycle) after a restart, so nothing needs to be persisted.
@@ -31,6 +33,7 @@ otherwise clobber the first account's card.
 """
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
@@ -66,6 +69,38 @@ RATE_LIMIT_MIN_SECONDS = 120.0
 # interval ever grows.
 MISSING_DEVICE_MIN_STREAK = 10
 MISSING_DEVICE_MIN_SECONDS = 86400.0
+
+# One hour, not 24. This card is about an ACCOUNT-wide symptom — the poll
+# succeeds, yet most of the devices Home Assistant knows for this entry are no
+# longer in the answer — and its usual cause, Shelly moving the account to a
+# different cloud server, leaves every entity unavailable until the user acts
+# (#71). Waiting a day would mean a day of a dead dashboard with no hint
+# anywhere. An hour still outlasts what produces the same picture for a short
+# while: a router or gateway reboot, a firmware update rolling through a
+# fleet, a cloud hiccup that briefly returns a short list. The streak gate is
+# a floor for long poll intervals, as with MISSING_DEVICE_MIN_STREAK: at the
+# 60 s maximum an hour is 60 polls, at the 5 s default 720.
+ACCOUNT_MOVED_MIN_STREAK = 10
+ACCOUNT_MOVED_MIN_SECONDS = 3600.0
+
+# Share of the known devices that has to be missing. Deliberately NOT
+# is_mass_absence: that guard exists to keep the orphan and missing-device
+# checks from ACCUSING devices, so its absolute floor (more than five) never
+# fires for a small fleet — and #71's shape on a four-device account is three
+# missing and one stale left. Three quarters is far above what a single sold
+# device or one offline BLU gateway takes out of any fleet bigger than a
+# handful, and still reached by a server move that leaves a remnant behind.
+#
+# For small entries the share is capped at "all but one" (see
+# is_account_moved_absence), because ceil(0.75 * k) would otherwise demand
+# every device of a two- or three-device entry and miss exactly the shape of
+# #71: one stale device left behind.
+ACCOUNT_MOVED_MIN_FRACTION = 0.75
+
+# An entry with one known device never gets the card: one device missing
+# from a one-device account cannot be told apart from that device having
+# been removed.
+ACCOUNT_MOVED_MIN_KNOWN = 2
 
 # At most this many device ids are listed in the repair card; the rest are
 # summarised as a count so the card cannot render a 130-character id blob.
@@ -105,6 +140,7 @@ ISSUE_MISSING_DEVICES = "missing_devices"
 ISSUE_HISTORY_IMPORT_FAILED = "history_import_failed"
 ISSUE_RELAY_FAULT = "relay_fault"
 ISSUE_DEVICE_HEALTH = "device_health"
+ISSUE_ACCOUNT_MOVED = "account_moved"
 
 
 # ── Pure verdict helpers (no hass — unit-testable) ────────────────────
@@ -174,6 +210,72 @@ def missing_devices_verdict(
         streak >= MISSING_DEVICE_MIN_STREAK
         and streak_started is not None
         and (now - streak_started) >= MISSING_DEVICE_MIN_SECONDS
+    )
+
+
+def account_known_ids(
+    registered: set[str], selection: set[str] | None, create_all: bool
+) -> set[str]:
+    """Return the device ids the server-move check expects in every poll.
+
+    ``registered`` is what the Home Assistant device registry holds for this
+    entry: unlike the poll, it survives the cloud answering with the wrong
+    fleet, including across a restart. An explicit selection narrows it, so
+    a device the user deselected — whose registry row may linger — does not
+    count as missing. In create-all mode, and without any selection list,
+    every registered device is expected.
+    """
+    if create_all or selection is None:
+        return set(registered)
+    return registered & selection
+
+
+def is_account_moved_absence(missing: set[str], known: set[str]) -> bool:
+    """True if enough of the known devices are missing to suspect the server.
+
+    Its own rule rather than ``is_mass_absence``, see
+    ACCOUNT_MOVED_MIN_FRACTION. Threshold: ``min(ceil(0.75 * k), k - 1)``
+    for ``k >= 2`` known devices: one of two, two of
+    three, three of four, and three quarters of any larger fleet.
+
+    "All but one" is safe as a floor because ABSENCE is a strong signal
+    here: a device that is merely offline still appears in
+    ``/device/all_status``, with stale data. A device that is not in the
+    answer at all has been removed from the account — or the poll is
+    asking the wrong server. The known exception is a Shelly BLU device,
+    which is only listed while its gateway bridges it (see
+    MISSING_DEVICE_MIN_SECONDS): a two-device entry of a gateway and one
+    BLU child whose gateway stays down for an hour does get the card. The
+    one-hour gate and the reset on any poll without the condition are what
+    keep the brief omissions ``all_status`` is known for from counting.
+    """
+    k = len(known)
+    if k < ACCOUNT_MOVED_MIN_KNOWN:
+        return False
+    threshold = min(math.ceil(ACCOUNT_MOVED_MIN_FRACTION * k), k - 1)
+    return len(missing & known) >= threshold
+
+
+def account_moved_verdict(
+    streak: int,
+    streak_started: float | None,
+    now: float,
+    missing: set[str],
+    known: set[str],
+) -> bool:
+    """True when most known devices have been absent long enough to report.
+
+    ``streak`` and ``streak_started`` describe the run of consecutive
+    successful polls on which ``is_account_moved_absence`` held. The condition
+    is re-checked on the current sets as well, so a poll that brought the
+    devices back can never be reported, whatever the counters say.
+    """
+    if not is_account_moved_absence(missing, known):
+        return False
+    return (
+        streak >= ACCOUNT_MOVED_MIN_STREAK
+        and streak_started is not None
+        and (now - streak_started) >= ACCOUNT_MOVED_MIN_SECONDS
     )
 
 
@@ -397,6 +499,43 @@ def async_manage_device_health_issue(
 
 
 @callback
+def async_manage_account_moved_issue(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    *,
+    active: bool,
+    missing_count: int,
+    known_count: int,
+    server_uri: str,
+) -> None:
+    """Create or clear the "account may have moved server" issue.
+
+    Upserts while raised, so a changing count updates the card in place and
+    keeps the user's "Ignore". Never add a delete-then-create here.
+    """
+    iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
+    if active:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            iid,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_ACCOUNT_MOVED,
+            translation_placeholders={
+                "entry_title": entry.title,
+                "missing": str(missing_count),
+                "known": str(known_count),
+                "server_uri": server_uri,
+            },
+        )
+    else:
+        # A no-op when the id was never raised, so no existence probe.
+        ir.async_delete_issue(hass, DOMAIN, iid)
+
+
+@callback
 def async_manage_history_import_issue(
     hass: HomeAssistant, entry: ConfigEntry, *, active: bool
 ) -> None:
@@ -429,6 +568,7 @@ def async_clear_entry_issues(
         ISSUE_HISTORY_IMPORT_FAILED,
         ISSUE_RELAY_FAULT,
         ISSUE_DEVICE_HEALTH,
+        ISSUE_ACCOUNT_MOVED,
     ):
         # ``async_delete_issue`` on a non-existent id is an explicit no-op.
         ir.async_delete_issue(hass, DOMAIN, issue_id(kind, entry.entry_id))

@@ -9,6 +9,31 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.3 — 2026-12-05
+
+- **New: a repair hint when Shelly moves your account to another cloud
+  server.** The old server can keep answering with the same key but with only
+  a stale remnant of your devices, so almost everything went unavailable
+  without any error. When at least three quarters of the devices Home
+  Assistant knows for an entry — all but one on an entry with two to four
+  devices — have not been reported for over an hour while the poll still
+  succeeds, a repair card now says so, shows the configured server and tells
+  you where to compare it. It clears by itself once the devices report
+  again, keeps your Ignore across restarts, and replaces the per-device
+  "missing" card for the same devices while it applies. Entries with a
+  single device never get it: one missing device cannot be told apart from
+  one removed device. Reported by @abx7046 in #71.
+- **New: Reconfigure.** Settings → Devices & services → Shelly Cloud DIY →
+  ⋮ → Reconfigure changes the server address and the cloud key of an
+  existing entry in place. Devices, entities and settings stay; before this
+  the only way out of a server move was to delete the entry and add it again.
+- **Fix: re-authentication with a new server address updates the entry's
+  unique id too**, and is refused if another entry already uses that server
+  and key. The id still named the old server before.
+- **No more usage warning from newer Home Assistant releases** after signing
+  in again or reconfiguring: the flows no longer use a helper that HA reports
+  for entries with an update listener.
+
 ## v0.18.2 — 2026-11-21
 
 - **Fix: Gen1 measurements no longer drop to "unavailable" while fresh

@@ -502,15 +502,26 @@ to a different cloud server**. This has happened to a user
 ([#71](https://github.com/notDIRK/shelly-cloud-diy-ha/issues/71)): the account
 moved from one `shelly-<n>-eu.shelly.cloud` host to another, and the old host
 kept answering — but with only a single stale device. The integration keeps
-asking the server you entered during setup, so it cannot tell on its own.
+asking the server you entered during setup. There is no documented way to ask
+Shelly which server an account lives on, so the integration watches for the
+symptom instead: when three quarters of the devices Home Assistant knows for
+an entry (all but one on an entry with two to four devices) have not been
+reported for **more than an hour** although the connection works,
+it raises a repair under Settings → System → Repairs that names the configured
+server. The repair clears by itself once the devices report again.
 
 1. Look up your current server address where you got the key (see
    [Getting your credentials](#getting-your-credentials)) and compare it with the
-   one you entered during setup.
-2. If it differs, delete the **Shelly Cloud DIY** entry under Settings → Devices &
-   Services and add it again with the new server address and the key. Adding a
-   second entry next to the old one does not replace it. Settings you made on
-   individual entities may have to be redone.
+   one shown in the repair (or the one you entered during setup).
+2. If it differs, open Settings → Devices & Services → **Shelly Cloud DIY** →
+   ⋮ → **Reconfigure** and enter the new server address together with the key.
+   The entry is changed in place: devices, entities and your settings on them
+   stay. Do not add the account a second time — a second entry next to the old
+   one does not replace it.
+
+If you removed many devices from your Shelly account on purpose, the same repair
+can appear; run the **Find Shelly devices no longer in your account** action
+instead to see which Home Assistant devices are left over.
 
 If the key from the app is rejected as `invalid_token`, try the key shown in the
 Shelly **web interface** (control.shelly.cloud, user settings). In the same case
