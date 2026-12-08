@@ -64,13 +64,11 @@ COMPONENT_DIR = (
 # unevidenced assumption. Shrinking this list is the goal; growing it needs a
 # reason written down next to the entry.
 _INTENTIONALLY_UNWIRED: dict[str, set[Any]] = {
-    # Gen2+ ``illuminance:<id>.lux``. A real gap, and the only Gen2 one left.
-    # It is not wired because no Gen2+ device in any payload recorded from a
-    # real account carries an ``illuminance:<id>`` component — every one of
-    # the 24 illuminance readings in the snapshot belongs to a BLU device and
-    # is served by ``BLE_SENSORS["illuminance"]`` instead. Wiring the Gen2
-    # path would be an unmeasured guess shipped alongside a measured fix.
-    "RPC_SENSORS": {"illuminance"},
+    # (Gen2+ ``illuminance:<id>.lux`` stood here until #74, when the first
+    # real Gen2+ ``illuminance:<id>`` component arrived — a Shelly Presence
+    # Gen4. Its payload carried ``illumination`` and no ``lux``; the lux
+    # reading is now wired from the docs and the native integration, built
+    # only where the field is present, so it cannot invent an entity.)
     # Gen1 Block sensors. NO Gen1 device appears in any recorded payload —
     # the snapshot holds 35 Gen2+ and 29 BLU devices and zero Gen1 — so every
     # one of these would be wired against the vendor documentation alone.

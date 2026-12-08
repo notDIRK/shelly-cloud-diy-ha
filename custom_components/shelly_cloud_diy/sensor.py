@@ -29,6 +29,7 @@ from .const import (
 )
 from .coordinator import ShellyCloudCoordinator, SIGNAL_NEW_DEVICE
 from .entities.base import ShellyBaseEntity
+from .entities.presence import PresenceZoneMixin, indexed_component_keys
 from .entities.descriptions import (
     BLE_SENSORS,
     BLOCK_SENSORS,
@@ -573,6 +574,49 @@ def _create_rpc_sensors(
                             coordinator, device_id, desc, idx, key, attr
                         ))
 
+    # Illuminance — ``illuminance:<id>`` (Shelly Presence Gen4, #74). Two
+    # readings, each built only where its field is in the payload: the
+    # device in #74 reported ``illumination`` and no ``lux`` at all, and an
+    # entity for a field the device never sends could only read "unknown".
+    # A field that is present but null (the docs' "no valid value") still
+    # gets its entity, because that is a reading that comes and goes.
+    for display_index, key in enumerate(indexed_component_keys(status, "illuminance")):
+        data = status[key]
+        if "lux" in data:
+            desc = RPC_SENSORS.get("illuminance")
+            if desc:
+                uid = f"{device_id}_{key}_lux"
+                if uid not in created:
+                    created.add(uid)
+                    entities.append(RpcSensor(
+                        coordinator, device_id, desc, display_index, key, "lux"
+                    ))
+        if "illumination" in data:
+            desc = RPC_SENSORS.get("illuminance_illumination")
+            if desc:
+                uid = f"{device_id}_{key}_illumination"
+                if uid not in created:
+                    created.add(uid)
+                    entities.append(RpcSensor(
+                        coordinator, device_id, desc, display_index, key,
+                        "illumination",
+                    ))
+
+    # Presence zones — objects the radar tracks per ``presencezone:<id>``
+    # (Shelly Presence Gen4, #74). Occupancy is in binary_sensor.py.
+    for display_index, key in enumerate(indexed_component_keys(status, "presencezone")):
+        if "num_objects" not in status[key]:
+            continue
+        desc = RPC_SENSORS.get("presencezone_num_objects")
+        if desc:
+            uid = f"{device_id}_{key}_num_objects"
+            if uid not in created:
+                created.add(uid)
+                entities.append(RpcPresenceZoneSensor(
+                    coordinator, device_id, desc, display_index, key,
+                    "num_objects",
+                ))
+
     # Virtual components (READ-ONLY) — Gen2/Gen3 "virtual" number/enum/text
     # components (e.g. created by a script or a Wall Display) surface their
     # current value under ``<type>:<id>.value`` in the cloud status. We expose
@@ -985,6 +1029,10 @@ class RpcSensor(ShellyBaseEntity, SensorEntity):
             self._attr_icon = description.icon
         if description.suggested_display_precision is not None:
             self._attr_suggested_display_precision = description.suggested_display_precision
+        if description.translation_key:
+            self._attr_translation_key = description.translation_key
+        if description.options is not None:
+            self._attr_options = list(description.options)
 
     @property
     def native_value(self) -> float | int | str | None:
@@ -999,6 +1047,21 @@ class RpcSensor(ShellyBaseEntity, SensorEntity):
             value = self._description.value_fn(value)
 
         return _plausible_reading(self._description, value)
+
+
+class RpcPresenceZoneSensor(PresenceZoneMixin, RpcSensor):
+    """Objects the radar tracks in one presence zone (#74).
+
+    Named "<zone name> detected objects" once the zone's name is known,
+    "Detected objects" (numbered after the first zone) until then.
+    """
+
+    _presence_part = "detected objects"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize, keeping the generic name the base class derived."""
+        super().__init__(*args, **kwargs)
+        self._generic_name = self._attr_name
 
 
 class BleSensor(ShellyBaseEntity, SensorEntity):

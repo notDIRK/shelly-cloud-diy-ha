@@ -99,7 +99,13 @@ _MAX_REFUSAL_DETAIL_LEN = 256
 # object is fetched either way, and this filter decides only what is cached.
 # What it buys is the script's own name (measured: the v2 settings entry is
 # ``{"id": 1, "name": "…", "enable": false}``) instead of "Script 1".
-_VIRTUAL_COMPONENT_KEY_RE = re.compile(r"^(number|enum|text|boolean|script):\d+$")
+#
+# ``presencezone:<id>`` is kept as of #74 for the zone's ``name`` and
+# ``enable`` (documented PresenceZone config fields; not yet measured in a v2
+# ``settings`` response — a zone without them keeps its generic name).
+_VIRTUAL_COMPONENT_KEY_RE = re.compile(
+    r"^(number|enum|text|boolean|script|presencezone):\d+$"
+)
 
 # Irrigation controllers (FRANKEVER FK-06X and friends) expose their zones as
 # virtual booleans, but the zone name the user typed lives in the device's

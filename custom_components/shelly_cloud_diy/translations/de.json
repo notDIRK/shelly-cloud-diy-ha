@@ -276,6 +276,20 @@
       "blutrv_calibrate": {
         "name": "{valve} kalibrieren"
       }
+    },
+    "sensor": {
+      "detected_objects": {
+        "name": "Erkannte Objekte",
+        "unit_of_measurement": "Objekte"
+      },
+      "illuminance_level": {
+        "name": "Helligkeitsstufe",
+        "state": {
+          "bright": "Hell",
+          "dark": "Dunkel",
+          "twilight": "Dämmerung"
+        }
+      }
     }
   }
 }
