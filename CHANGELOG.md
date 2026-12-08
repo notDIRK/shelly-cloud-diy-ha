@@ -9,7 +9,7 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## v0.18.4 — unreleased
+## v0.18.4 — 2026-12-08
 
 - **New: Shelly Presence Gen4 (S4SN-0U61X).** Each presence zone gets an
   *Occupancy* binary sensor and a *Detected objects* sensor, named after the
