@@ -9,6 +9,22 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.4 — unreleased
+
+- **New: Shelly Presence Gen4 (S4SN-0U61X).** Each presence zone gets an
+  *Occupancy* binary sensor and a *Detected objects* sensor, named after the
+  zone once its name is known and unavailable while the zone is switched off.
+  The light sensor becomes an *Illuminance level* sensor (dark / twilight /
+  bright) and, where the device reports it, an *Illuminance* sensor in lux.
+  Mapped as the built-in Shelly integration does. Reported by @degster in
+  #74.
+- **Fix: a Gen2+ device whose components were all new to this integration
+  got no entities at all** — not even its Wi-Fi signal — because it was
+  handled as a Gen1 device. That is what happened to the Presence Gen4. The
+  device's `wifi` block now marks it as Gen2+ on its own, so the next new
+  device type at least arrives with its signal, firmware flag and
+  diagnostics. Found through #74.
+
 ## v0.18.3 — 2026-12-05
 
 - **New: a repair hint when Shelly moves your account to another cloud
