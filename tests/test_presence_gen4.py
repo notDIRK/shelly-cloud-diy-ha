@@ -20,8 +20,12 @@ Gen2+ shape and marked as such.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
@@ -40,10 +44,13 @@ class _FakeCoordinator:
     """Minimal coordinator: entities read ``.devices`` and the config cache."""
 
     def __init__(
-        self, status: dict[str, Any], virtual_configs: dict[str, dict] | None = None
+        self,
+        status: dict[str, Any],
+        virtual_configs: dict[str, dict] | None = None,
+        online: bool = True,
     ) -> None:
         self.devices = {
-            DEVICE_ID: {"status": status, "device_code": "S4SN-0U61X", "online": True}
+            DEVICE_ID: {"status": status, "device_code": "S4SN-0U61X", "online": online}
         }
         self.data = self.devices
         self.last_update_success = True
@@ -69,14 +76,18 @@ def _reported_status(**zone: Any) -> dict[str, Any]:
     }
 
 
-def _sensors(status: dict[str, Any], configs: dict[str, dict] | None = None):
-    coord = _FakeCoordinator(status, configs)
+def _sensors(
+    status: dict[str, Any], configs: dict[str, dict] | None = None, online: bool = True
+):
+    coord = _FakeCoordinator(status, configs, online)
     entities = sensor_platform._create_rpc_sensors(DEVICE_ID, status, set(), coord)
     return {e.unique_id: e for e in entities}
 
 
-def _binary_sensors(status: dict[str, Any], configs: dict[str, dict] | None = None):
-    coord = _FakeCoordinator(status, configs)
+def _binary_sensors(
+    status: dict[str, Any], configs: dict[str, dict] | None = None, online: bool = True
+):
+    coord = _FakeCoordinator(status, configs, online)
     entities = binary_sensor_platform._create_rpc_sensors(DEVICE_ID, status, set(), coord)
     return {e.unique_id: e for e in entities}
 
@@ -108,6 +119,15 @@ def test_the_gen2_wifi_block_alone_decides() -> None:
 def test_the_gen1_wifi_block_does_not() -> None:
     """Negative control: the same block under its Gen1 name ``wifi_sta``."""
     assert is_gen2_status({"wifi_sta": {"rssi": -61}}) is False
+
+
+@pytest.mark.parametrize(
+    "gen1_key", ["wifi_sta", "relays", "meters", "emeters", "lights", "rollers",
+                 "inputs", "thermostats"],
+)
+def test_a_gen1_key_vetoes_the_wifi_marker(gen1_key: str) -> None:
+    """Negative control: the payload above with one Gen1 status key added."""
+    assert is_gen2_status({"wifi": {"rssi": -61}, gen1_key: {}}) is False
 
 
 def test_a_ble_illuminance_stays_ble() -> None:
@@ -229,29 +249,32 @@ def test_a_second_zone_is_numbered_until_named() -> None:
     assert binaries[f"{DEVICE_ID}_presencezone:201_value"].is_on is True
 
 
-def test_a_disabled_zone_is_unavailable() -> None:
+def test_a_zone_disabled_in_its_config_stays_available() -> None:
+    """The config is fetched once per start and never refreshed, so it must
+    not decide availability: a zone re-enabled later would stay unavailable
+    until a restart. The zone reports, so the entity is available."""
     configs = {"presencezone:200": {"id": 200, "name": None, "enable": False}}
     status = _reported_status()
 
     assert _binary_sensors(status, configs)[
         f"{DEVICE_ID}_presencezone:200_value"
-    ].available is False
+    ].available is True
     assert _sensors(status, configs)[
         f"{DEVICE_ID}_presencezone:200_num_objects"
-    ].available is False
+    ].available is True
 
 
-def test_an_enabled_zone_is_available() -> None:
-    """Negative control for the line above: only ``enable`` changed."""
-    configs = {"presencezone:200": {"id": 200, "name": None, "enable": True}}
+def test_a_zone_on_an_offline_device_is_unavailable() -> None:
+    """Negative control for the line above: only the device's online flag changed."""
+    configs = {"presencezone:200": {"id": 200, "name": None, "enable": False}}
     status = _reported_status()
 
-    assert _binary_sensors(status, configs)[
+    assert _binary_sensors(status, configs, online=False)[
         f"{DEVICE_ID}_presencezone:200_value"
-    ].available is True
-    assert _sensors(status, configs)[
+    ].available is False
+    assert _sensors(status, configs, online=False)[
         f"{DEVICE_ID}_presencezone:200_num_objects"
-    ].available is True
+    ].available is False
 
 
 def test_the_zone_config_is_fetched_and_kept() -> None:
@@ -278,3 +301,34 @@ def test_the_coverage_report_no_longer_lists_what_is_mapped() -> None:
     # ``presence`` is radar config/tracking state, ``matter`` a transport
     # block; ``sys`` stays a gap on purpose (see STRUCTURAL_STATUS_KEYS).
     assert report["uncovered_keys"] == ["matter", "presence", "sys"]
+
+
+# ── Translations ───────────────────────────────────────────────────
+
+_COMPONENT_DIR = (
+    Path(__file__).resolve().parent.parent / "custom_components" / "shelly_cloud_diy"
+)
+_TRANSLATION_FILES = ("strings.json", "translations/en.json", "translations/de.json")
+
+
+def _sensor_translations(relative: str) -> dict[str, Any]:
+    data = json.loads((_COMPONENT_DIR / relative).read_text(encoding="utf-8"))
+    return data["entity"]["sensor"]
+
+
+@pytest.mark.parametrize("relative", _TRANSLATION_FILES)
+def test_the_new_sensor_translations_exist_in_every_file(relative: str) -> None:
+    """Same keys everywhere; the states are exactly the documented levels."""
+    sensors = _sensor_translations(relative)
+
+    assert set(sensors["detected_objects"]) == {"name", "unit_of_measurement"}
+    assert sensors["detected_objects"]["unit_of_measurement"]
+    assert set(sensors["illuminance_level"]) == {"name", "state"}
+    assert set(sensors["illuminance_level"]["state"]) == {"dark", "twilight", "bright"}
+    assert all(sensors["illuminance_level"]["state"].values())
+
+
+def test_strings_and_english_translation_agree() -> None:
+    assert _sensor_translations("strings.json") == _sensor_translations(
+        "translations/en.json"
+    )

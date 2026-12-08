@@ -2,15 +2,19 @@
 
 A ``presencezone:<id>`` component is one detection area of the radar. Two
 entities read it: occupancy (``value``) and the number of tracked objects
-(``num_objects``). Both are named after the zone and both follow the zone's
-``enable`` flag, the way the native Home Assistant Shelly integration does
-(``occupancy_with_channel_name`` / ``detected_objects_with_channel_name`` and
-``RpcPresenceBinarySensor.available``).
+(``num_objects``). Both are named after the zone, the way the native Home
+Assistant Shelly integration does (``occupancy_with_channel_name`` /
+``detected_objects_with_channel_name``).
 
-The zone's config (``name``, ``enable``) is not in the cloud status. It
-arrives with the lazily fetched v2 ``settings`` the virtual components use, so
-until then — or when the cloud does not carry it — the entity keeps its
-generic name and stays available.
+The zone's ``name`` is not in the cloud status. It arrives with the lazily
+fetched v2 ``settings`` the virtual components use, so until then — or when
+the cloud does not carry it — the entity keeps its generic name.
+
+The native integration also makes a zone unavailable while its ``enable``
+flag is off. That is deliberately not copied: the v2 config is fetched once
+per HA start and never refreshed, so a zone re-enabled later would stay
+unavailable until a restart. Availability is the device's, like every other
+entity here.
 """
 from __future__ import annotations
 
@@ -18,11 +22,11 @@ from typing import Any
 
 
 class PresenceZoneMixin:
-    """Name and availability of an entity built from ``presencezone:<id>``.
+    """Name of an entity built from ``presencezone:<id>``.
 
     Needs ``_component_key``, ``_presence_part`` (the reading, appended to a
     zone name) and ``_generic_name`` (used while the zone has no name), and a
-    ``ShellyBaseEntity`` further down the MRO for the config cache.
+    ``ShellyBaseEntity`` further down the MRO for the name cache.
     """
 
     _component_key: str
@@ -36,18 +40,6 @@ class PresenceZoneMixin:
         if zone:
             return f"{zone} {self._presence_part}"
         return self._generic_name
-
-    @property
-    def available(self) -> bool:
-        """Unavailable while the zone is switched off in its config.
-
-        Only an explicit ``enable: false`` counts. A config that has not
-        arrived, or carries no such flag, says nothing about the zone.
-        """
-        if not super().available:  # type: ignore[misc]
-            return False
-        config: Any = self.virtual_component_config(self._component_key)  # type: ignore[attr-defined]
-        return not (isinstance(config, dict) and config.get("enable") is False)
 
 
 def indexed_component_keys(status: dict[str, Any], component: str) -> list[str]:

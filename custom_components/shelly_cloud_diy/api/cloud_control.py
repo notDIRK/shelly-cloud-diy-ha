@@ -100,9 +100,9 @@ _MAX_REFUSAL_DETAIL_LEN = 256
 # What it buys is the script's own name (measured: the v2 settings entry is
 # ``{"id": 1, "name": "…", "enable": false}``) instead of "Script 1".
 #
-# ``presencezone:<id>`` is kept as of #74 for the zone's ``name`` and
-# ``enable`` (documented PresenceZone config fields; not yet measured in a v2
-# ``settings`` response — a zone without them keeps its generic name).
+# ``presencezone:<id>`` is kept as of #74 for the zone's ``name`` (a
+# documented PresenceZone config field; not yet measured in a v2 ``settings``
+# response — a zone without it keeps its generic name).
 _VIRTUAL_COMPONENT_KEY_RE = re.compile(
     r"^(number|enum|text|boolean|script|presencezone):\d+$"
 )

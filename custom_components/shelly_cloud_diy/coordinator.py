@@ -124,8 +124,7 @@ _V2_NAME_LOOKUP_GAP_S = 1.2
 # cached, batched fetch, which is the price of naming it.
 #
 # ``presencezone`` joined in #74 on the same terms: the Shelly Presence Gen4
-# keeps the zone's user-set ``name`` and its ``enable`` flag in the zone's
-# config (PresenceZone component, Gen2+ API docs), and the native integration
+# keeps the zone's user-set ``name`` in the zone's config (PresenceZone component, Gen2+ API docs), and the native integration
 # names zone entities from exactly that field.
 _VIRTUAL_COMPONENT_KEY_RE = re.compile(
     r"^(number|enum|text|boolean|script|presencezone):\d+$"

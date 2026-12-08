@@ -264,6 +264,16 @@ _GEN2_PATTERN = re.compile(
 # every component is unknown here. ``sys`` and ``cloud`` stay out, see above.
 _GEN2_SYSTEM_KEY = "wifi"
 
+# Top-level keys of a Gen1 ``/status`` (Gen1 API docs: ``wifi_sta`` and the
+# list-shaped channel blocks) that no Gen2+ status carries: none of them
+# occurs on any of the 64 devices in the recorded account snapshot. Any one
+# of them vetoes the ``wifi`` marker, so a Gen1 status that happens to carry
+# a ``wifi`` block too is never routed to the RPC builders on that alone.
+_GEN1_STATUS_KEYS = frozenset(
+    {"wifi_sta", "relays", "meters", "emeters", "lights", "rollers", "inputs",
+     "thermostats"}
+)
+
 # Shelly BLU TRV, carried by a BLU Gateway Gen3 as ``blutrv:<id>`` in the
 # same 200+ range the virtual components use. Shared by the coordinator (the
 # write path), the sensor platform (battery / signal) and the climate
@@ -361,7 +371,9 @@ def is_gen2_status(status: dict[str, Any]) -> bool:
     """Return True if the status dict looks like a Gen2/Gen3 RPC device."""
     if not status:
         return False
-    if isinstance(status.get(_GEN2_SYSTEM_KEY), dict):
+    if isinstance(status.get(_GEN2_SYSTEM_KEY), dict) and not (
+        _GEN1_STATUS_KEYS & status.keys()
+    ):
         return True
     return any(_GEN2_PATTERN.match(key) for key in status)
 
