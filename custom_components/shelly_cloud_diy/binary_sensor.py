@@ -24,6 +24,7 @@ from .const import (
 )
 from .coordinator import ShellyCloudCoordinator, SIGNAL_NEW_DEVICE
 from .entities.base import ShellyBaseEntity
+from .entities.presence import PresenceZoneMixin, indexed_component_keys
 from .entities.blutrv import (
     BLUTRV_ERROR_NOT_CALIBRATED,
     BluTrvPartMixin,
@@ -438,6 +439,20 @@ def _create_rpc_sensors(
                             entities.append(RpcBinarySensor(
                                 coordinator, device_id, desc, idx, key, "alarm"
                             ))
+
+    # Presence zones — occupancy per ``presencezone:<id>.value`` (Shelly
+    # Presence Gen4, #74). Gated on the field, like the alarms above.
+    for display_index, key in enumerate(indexed_component_keys(status, "presencezone")):
+        if "value" not in status[key]:
+            continue
+        desc = RPC_BINARY_SENSORS.get("presencezone")
+        if desc:
+            uid = f"{device_id}_{key}_value"
+            if uid not in created:
+                created.add(uid)
+                entities.append(RpcPresenceZoneBinarySensor(
+                    coordinator, device_id, desc, display_index, key, "value"
+                ))
 
     # Cloud
     if "connected" in status.get("cloud", {}):
@@ -943,3 +958,18 @@ class RpcBinarySensor(ShellyBaseEntity, BinarySensorEntity):
             return value > 0
 
         return None
+
+
+class RpcPresenceZoneBinarySensor(PresenceZoneMixin, RpcBinarySensor):
+    """Whether anyone is in one presence zone (#74).
+
+    Named "<zone name> occupancy" once the zone's name is known, "Occupancy"
+    (numbered after the first zone) until then.
+    """
+
+    _presence_part = "occupancy"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize, keeping the generic name the base class derived."""
+        super().__init__(*args, **kwargs)
+        self._generic_name = self._attr_name

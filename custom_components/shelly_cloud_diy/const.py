@@ -241,10 +241,37 @@ PLATFORMS: list[Platform] = [
 # handed to the Gen1 builders. It matches ``blutrv:200`` and deliberately not
 # ``blutrv_rstatus:200`` / ``blutrv_rinfo:200``, which are per-valve mirrors
 # of the child's own status and info rather than components of the gateway.
+#
+# ``presencezone`` and ``illuminance`` are the same case once more, for the
+# Shelly Presence Gen4 (#74): a mmWave sensor whose components are
+# ``presence``, ``presencezone:<id>``, ``illuminance:<id>`` and the system
+# blocks — none of which this list knew, so the device got zero entities,
+# not even its Wi-Fi signal.
 _GEN2_PATTERN = re.compile(
     r"(switch|light|cover|input|temperature|humidity|flood|smoke|blutrv"
     r"|devicepower|voltmeter|em1data|em1|emdata|em|pm1"
+    r"|presencezone|illuminance"
     r"|boolean|number|enum|text|button):\d+"
+)
+
+# The second, component-independent marker, added after the fourth device
+# (#47, #48, #74) to be handed to the Gen1 builders only because its
+# components were new. A Gen2+ status carries its Wi-Fi block as ``wifi``
+# (the WiFi component of the Gen2+ API, present on 35 of 35 Gen2+ devices in
+# the recorded account snapshot, Ethernet-only Pros included); a Gen1 status
+# names the same block ``wifi_sta`` per the Gen1 API, as does the one real
+# Gen1 payload on record (#62). So ``wifi`` decides even for a device whose
+# every component is unknown here. ``sys`` and ``cloud`` stay out, see above.
+_GEN2_SYSTEM_KEY = "wifi"
+
+# Top-level keys of a Gen1 ``/status`` (Gen1 API docs: ``wifi_sta`` and the
+# list-shaped channel blocks) that no Gen2+ status carries: none of them
+# occurs on any of the 64 devices in the recorded account snapshot. Any one
+# of them vetoes the ``wifi`` marker, so a Gen1 status that happens to carry
+# a ``wifi`` block too is never routed to the RPC builders on that alone.
+_GEN1_STATUS_KEYS = frozenset(
+    {"wifi_sta", "relays", "meters", "emeters", "lights", "rollers", "inputs",
+     "thermostats"}
 )
 
 # Shelly BLU TRV, carried by a BLU Gateway Gen3 as ``blutrv:<id>`` in the
@@ -344,6 +371,10 @@ def is_gen2_status(status: dict[str, Any]) -> bool:
     """Return True if the status dict looks like a Gen2/Gen3 RPC device."""
     if not status:
         return False
+    if isinstance(status.get(_GEN2_SYSTEM_KEY), dict) and not (
+        _GEN1_STATUS_KEYS & status.keys()
+    ):
+        return True
     return any(_GEN2_PATTERN.match(key) for key in status)
 
 

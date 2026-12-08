@@ -276,6 +276,20 @@
       "blutrv_calibrate": {
         "name": "Calibrate {valve}"
       }
+    },
+    "sensor": {
+      "detected_objects": {
+        "name": "Detected objects",
+        "unit_of_measurement": "objects"
+      },
+      "illuminance_level": {
+        "name": "Illuminance level",
+        "state": {
+          "bright": "Bright",
+          "dark": "Dark",
+          "twilight": "Twilight"
+        }
+      }
     }
   }
 }

@@ -9,6 +9,26 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.4 — 2026-12-08
+
+- **New: Shelly Presence Gen4 (S4SN-0U61X).** Each presence zone gets an
+  *Occupancy* binary sensor and a *Detected objects* sensor, named after the
+  zone once its name is known. The light sensor becomes an *Illuminance
+  level* sensor (dark / twilight / bright) and, where the device reports it,
+  an *Illuminance* sensor in lux. Mapped as the built-in Shelly integration
+  does. Occupancy comes from the cloud, so it updates at the poll interval,
+  not the instant someone walks in. Reported by @degster in #74.
+- **Fix: a Gen2+ device whose components were all new to this integration
+  got no entities at all** — not even its Wi-Fi signal — because it was
+  handled as a Gen1 device. That is what happened to the Presence Gen4. The
+  device's `wifi` block now marks it as Gen2+ on its own, unless the status
+  also carries a Gen1 key such as `wifi_sta` or `relays`. Gen2+ devices that
+  were not recognised before (those with only components this integration
+  does not map, e.g. `rgb` / `rgbw` / `cct` lights or a gateway with only
+  BTHome sensors) now get their Wi-Fi signal, the firmware update flag and
+  the Gen2+ health checks, and take their name from `sys.device.name` when
+  the cloud has none. Found through #74.
+
 ## v0.18.3 — 2026-12-05
 
 - **New: a repair hint when Shelly moves your account to another cloud

@@ -354,6 +354,23 @@ class RpcSensorDescription:
     icon: str | None = None
     suggested_display_precision: int | None = None
     value_fn: Callable[[Any], Any] | None = None
+    # Only for readings whose state or unit is translated (``strings.json``,
+    # ``entity.sensor.<translation_key>``). The entity name stays ``name``.
+    translation_key: str | None = None
+    # The closed value set of a ``SensorDeviceClass.ENUM`` reading.
+    options: list[str] | None = None
+
+
+# Shelly's documented ``illumination`` levels (Illuminance component, Gen2+
+# API docs), the same three the native integration lists. A value outside
+# them is no reading: an ENUM sensor must not be handed a state it does not
+# declare.
+ILLUMINATION_LEVELS: Final[list[str]] = ["dark", "twilight", "bright"]
+
+
+def _illumination_level(value: Any) -> str | None:
+    """The documented level, or None for null and anything undocumented."""
+    return value if value in ILLUMINATION_LEVELS else None
 
 
 # Gen2/Gen3 RPC sensors - based on official HA implementation
@@ -459,7 +476,11 @@ RPC_SENSORS: Final[dict[str, RpcSensorDescription]] = {
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
     ),
-    # Illuminance
+    # Illuminance — ``illuminance:<id>.lux`` and ``.illumination`` (#74).
+    # Both as in the native integration (``illuminance`` /
+    # ``illuminance_illumination``). The Shelly Presence Gen4 in #74 reported
+    # only the level, no ``lux``; the lux reading is wired from the docs and
+    # the native integration and only built where the field is present.
     "illuminance": RpcSensorDescription(
         key="illuminance",
         sub_key="lux",
@@ -467,6 +488,26 @@ RPC_SENSORS: Final[dict[str, RpcSensorDescription]] = {
         native_unit_of_measurement="lx",
         device_class=SensorDeviceClass.ILLUMINANCE,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    "illuminance_illumination": RpcSensorDescription(
+        key="illuminance",
+        sub_key="illumination",
+        name="Illuminance level",
+        device_class=SensorDeviceClass.ENUM,
+        translation_key="illuminance_level",
+        options=ILLUMINATION_LEVELS,
+        value_fn=_illumination_level,
+    ),
+    # Shelly Presence Gen4 — objects the radar tracks inside one zone,
+    # ``presencezone:<id>.num_objects`` (#74). The unit "objects" is a
+    # translated one, as in the native integration (``detected_objects``).
+    "presencezone_num_objects": RpcSensorDescription(
+        key="presencezone",
+        sub_key="num_objects",
+        name="Detected objects",
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:account-multiple",
+        translation_key="detected_objects",
     ),
     # Battery
     "battery": RpcSensorDescription(
@@ -1062,6 +1103,15 @@ RPC_BINARY_SENSORS: Final[dict[str, RpcBinarySensorDescription]] = {
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+    ),
+    # Shelly Presence Gen4 — whether anyone is in the zone,
+    # ``presencezone:<id>.value`` (#74). Same key, field and device class as
+    # the native integration's ``presencezone_state``.
+    "presencezone": RpcBinarySensorDescription(
+        key="presencezone",
+        sub_key="value",
+        name="Occupancy",
+        device_class=BinarySensorDeviceClass.OCCUPANCY,
     ),
 }
 
