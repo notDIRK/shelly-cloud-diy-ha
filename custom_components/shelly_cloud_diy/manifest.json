@@ -4,15 +4,23 @@
   "after_dependencies": [
     "recorder"
   ],
+  "categories": [
+    "plugs_switches",
+    "sensors",
+    "energy.meters_monitoring"
+  ],
   "codeowners": [
     "@notDIRK"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/notDIRK/shelly-cloud-diy-ha",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/notDIRK/shelly-cloud-diy-ha/issues",
   "requirements": [
     "aioshelly>=13.0.0"
   ],
-  "version": "0.18.4"
+  "version": "0.18.5"
 }

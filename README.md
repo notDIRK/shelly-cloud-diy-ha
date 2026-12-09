@@ -13,7 +13,8 @@ integration can never see (shared devices, remote sites, the Shelly BLU family
 behind a gateway), while keeping your switching **local-first**: the cloud is an
 overlay, never in the control path.
 
-Available in the **[HACS default store](https://hacs.xyz)** — just search for
+Available in the Home Assistant **Marketplace** (HA 2026.11+) and the
+**[HACS default store](https://hacs.xyz)** (older HA) — just search for
 *Shelly Cloud DIY*, no custom-repository URL needed.
 
 ---
@@ -342,30 +343,57 @@ Turn it on under *Settings → Devices & services → Shelly Cloud DIY → Confi
 
 ---
 
-## Installation (HACS)
+## Installation (Marketplace / HACS)
 
-The integration is in the **HACS default store**, so no custom-repository URL is
+The integration is in the **HACS default catalog**. Since Home Assistant 2026.11
+that catalog is built into Home Assistant as the **Marketplace**; on older
+versions you install it through HACS. Either way, no custom-repository URL is
 needed.
+
+<!-- ha-marketplace:exclude-start -->
+### Home Assistant 2026.11 and newer — Marketplace
+
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=notDIRK&repository=shelly-cloud-diy-ha&category=integration)
+
+1. Go to **Settings** → **Marketplace** (administrators only).
+2. Search for **Shelly Cloud DIY** and open it.
+3. Select **Install**. If Home Assistant needs a restart, it tells you with a
+   repair that can do the restart for you.
+4. Continue with *Getting your credentials* and *Setup* below.
+
+A separate HACS installation is no longer possible on 2026.11. If you had HACS
+before, the update migrated your installed integrations to the Marketplace
+automatically — this one included — and it keeps receiving updates there.
+
+### Home Assistant 2025.11 – 2026.10 — HACS
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=notDIRK&repository=shelly-cloud-diy-ha&category=integration)
 
 1. Open **HACS** in Home Assistant.
 2. Search for **Shelly Cloud DIY**.
 3. Click **Download** and pick the latest version.
 4. Restart Home Assistant.
 5. Continue with *Getting your credentials* and *Setup* below.
+<!-- ha-marketplace:exclude-end -->
 
-> 🧪 **Want the device-swap beta?** The Fleet-Map and Replace-device features
-> ship in beta releases (`0.5.0-beta…`). In HACS, open the integration's
-> three-dot menu → **Redownload** → enable **Show beta versions**, then pick the
-> latest `…-beta` build. Beta features are **opt-in**; the stable line keeps
-> working unchanged if you stay on a non-beta version.
+> 🧪 **Want a pre-release?** Some features ship in beta releases first (the
+> Fleet-Map and Replace-device features started as `0.5.0-beta…`). Beta
+> features are **opt-in**; the stable line keeps working unchanged if you stay
+> on a non-beta version.
+> - **Marketplace:** Settings → Devices & services → Marketplace → open the
+>   *Shelly Cloud DIY* device, enable its disabled-by-default **Pre-release**
+>   entity, then turn that switch on.
+> - **HACS:** open the integration's three-dot menu → **Redownload** → enable
+>   **Show beta versions**, then pick the latest `…-beta` build.
 
 ### Upgrading from the custom repository
 
 If you previously added this integration as a HACS *custom repository* (under the
 old `notDIRK/shelly-integrator-ha` URL), moving to the default-store entry is
 safe — the integration **domain stays `shelly_cloud_diy`**, so your config entry,
-entities (and therefore your dashboards) are preserved. Notes from a real
-migration:
+entities (and therefore your dashboards) are preserved. On Home Assistant 2026.11
+and newer the Marketplace carries custom repositories over as they are, so the
+notes below are written for HACS. Notes from a real migration:
 
 - **HACS removes the redundant custom-repository entry automatically** once the
   repo is served from the default store. If your custom entry "disappears on its
@@ -384,7 +412,13 @@ migration:
 
 ### Updating
 
-When HACS shows a new version:
+**Marketplace (HA 2026.11+):** a new version shows up as an update for
+*Shelly Cloud DIY* under **Settings** → **Updates**, next to Home Assistant's
+own updates. Install it there, then restart when the repair asks you to. A new
+release can take **several hours** to appear after I publish it — the catalog
+is regenerated every 4 hours and the Marketplace reads it every 6.
+
+**HACS (HA 2025.11 – 2026.10):** when HACS shows a new version:
 
 1. In **HACS**, open **Shelly Cloud DIY** → three-dot menu → **Redownload** and
    pick the latest version.
@@ -392,8 +426,8 @@ When HACS shows a new version:
 
 The restart is the easy-to-forget step. New entities from a release — for
 example a sensor for a newly supported device — **only appear after the
-restart**, so a missing entity right after updating is almost always "HACS
-updated, but Home Assistant has not been restarted yet" rather than a bug. If an
+restart**, so a missing entity right after updating is almost always "updated,
+but Home Assistant has not been restarted yet" rather than a bug. If an
 entity is still missing after the restart, reloading the integration (Settings →
 Devices & Services → Shelly Cloud DIY → ⋮ → Reload) forces a fresh cloud poll.
 
@@ -545,7 +579,7 @@ BLE-bridged device support; historical energy import; English + German UI.
 ### 🧪 Device-swap overlay *(beta — `0.5.0-beta`, opt-in)*
 
 An **opt-in, beta** overlay for people who run Shellys both locally and through
-the cloud. Install via HACS **Show beta versions** (see above). Not finished —
+the cloud. Install it as a pre-release (see *Installation* above). Not finished —
 try it, but don't depend on it yet.
 
 - **Fleet-Map** — a *read-only* overlay that matches every cloud device to its

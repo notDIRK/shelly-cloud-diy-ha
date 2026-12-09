@@ -22,7 +22,8 @@ sind nicht vorgesehen.
 ## Scope-Ziel
 
 - **Erreicht:** Installierbar via **HACS** — die Integration liegt im
-  HACS-Default-Store, eine Custom-Repository-URL braucht es nicht mehr.
+  HACS-Default-Store, eine Custom-Repository-URL braucht es nicht mehr. Seit
+  Home Assistant 2026.11 ist derselbe Katalog als **Marketplace** eingebaut.
 - **Derzeit kein Ziel:** Aufnahme in **Home Assistant Core**. Ich halte
   den Code stilistisch Core-kompatibel (keine Personennamen im Quellcode,
   englische Logmeldungen, ordentliche Exception-Typen, Übersetzungen) —

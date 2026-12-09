@@ -269,8 +269,12 @@ def _create_rpc_sensors(
     """Create Gen2/Gen3 RPC sensors."""
     entities: list[SensorEntity] = []
 
+    # The Gen2+ colour light components (#66) carry the same metering fields
+    # where the hardware measures them — the RGBCCT docs list ``apower`` and
+    # ``aenergy`` "if applicable" — and the native integration builds the
+    # same five sensors for them. Same unique-id scheme, own component name.
     for key in status:
-        if match := re.match(r"(switch|light|cover):(\d+)", key):
+        if match := re.match(r"(switch|light|cover|rgbcct|rgbw|rgb|cct):(\d+)", key):
             component = match.group(1)
             idx = int(match.group(2))
             data = status[key]

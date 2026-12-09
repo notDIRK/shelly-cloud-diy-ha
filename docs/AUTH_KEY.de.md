@@ -47,23 +47,24 @@ Selbst nachsehen:
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 ```
 
-Neun Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder davon ist:
+Zwölf Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder davon ist:
 
 | Was es ist | Wo |
 |---|---|
 | auf der Client-Instanz abgelegt | `ShellyCloudControl.__init__` |
 | **gesendet** — Formularfeld, v1-Endpunkte | `_post` |
 | **gesendet** — JSON-Body-Feld, v2-Metadaten | `get_device_configs` |
+| **gesendet** — Query-Parameter, v2-Farblicht | `light_set` |
 | **gesendet** — Query-Parameter, v2-Cover | `roller_control` |
-| **nicht gesendet** — den Schlüssel aus einem Ablehnungsauszug entfernen, bevor die Diagnose ihn aufbewahrt (2 Treffer) | `_refusal_detail` |
+| **nicht gesendet** — den Schlüssel und seine URL-kodierten Formen aus einem Ablehnungsauszug entfernen, bevor Diagnose oder Logzeile ihn aufbewahren (4 Treffer) | `_refusal_detail` |
 | nicht der Schlüssel — `invalid_auth_key`, Shellys Fehlercode, gesucht in einer Ablehnung (3 Treffer: Code und zwei Docstrings) | `_names_the_key`, `ShellyCloudAuthError` |
 
-Es sind also **drei** Stellen, die ihn übertragen. Jede Übertragung steht
+Es sind also **vier** Stellen, die ihn übertragen. Jede Übertragung steht
 ausgeschrieben an der Aufrufstelle; die Hilfsmethoden hängen **nicht** still
 Zugangsdaten an. Genau das macht den `grep` oben vollständig statt bloß
 ungefähr.
 
-Alle drei senden an `self._base_url`. Dieser Wert entsteht einmalig in
+Alle vier senden an `self._base_url`. Dieser Wert entsteht einmalig in
 `_normalise_base_url` aus der Serveradresse, die **du** bei der Einrichtung
 eingetragen hast (z. B. `shelly-42-eu.shelly.cloud`, in der App auf derselben
 Seite wie der Schlüssel). Es gibt im Code kein zweites Ziel für den Schlüssel und
@@ -86,7 +87,11 @@ CSV-Import, die **du** selbst konfigurierst — siehe unten.
 **Nicht ins Log.** Debug-Logging für diese Integration einzuschalten gibt den
 Schlüssel nicht aus. Die Logzeilen, die `auth_key` überhaupt erwähnen, sind
 Meldungen *über* eine Ablehnung („auth_key rejected — skipping"), nie der Wert
-selbst.
+selbst. Lehnt Shelly einen Befehl ab, nennt die geloggte Fehlermeldung den
+Endpunkt, den HTTP-Status und Shellys Antwort ohne den Schlüssel — nie die
+Anfrage-Adresse, die bei den beiden Query-Parameter-Befehlen unten den Schlüssel
+enthielte. (Bis v0.18.4 stand er bei einem abgelehnten Cover-Befehl darin;
+behoben in v0.18.5.)
 
 ```bash
 grep -rn "_LOGGER" custom_components/shelly_cloud_diy/ | grep -i "auth\|key\|token"
@@ -208,8 +213,10 @@ keine Verbindung geöffnet.
 
 ## Ein Schönheitsfehler, offen gesagt
 
-Eine der drei Übertragungen — der Gen2-Cover-Befehl in `roller_control` — hängt
-den Schlüssel als **Query-Parameter** an statt ihn in den Body zu legen.
+Zwei der vier Übertragungen — der Gen2+-Cover-Befehl in `roller_control` und der
+Gen2+-Farblicht-Befehl in `light_set` — hängen den Schlüssel als
+**Query-Parameter** an statt ihn in den Body zu legen. Dort verlangen ihn Shellys
+v2-Docs für jeden Steuer-Endpunkt.
 
 Drei Dinge halten das klein, eines hält es auf der Liste:
 
@@ -219,13 +226,14 @@ Drei Dinge halten das klein, eines hält es auf der Liste:
   (`https://` wird automatisch ergänzt, wenn du das Schema weglässt. Wenn du bei
   der Einrichtung bewusst eine `http://`-Adresse eingetragen hast, gilt das
   nicht — und der Rest auch nicht, also tu das nicht.)
-- Es passiert nur, wenn du tatsächlich eine Beschattung fährst.
+- Es passiert nur, wenn du tatsächlich eine Beschattung fährst oder ein
+  Gen2+-Farblicht schaltest (z. B. eine Multicolor Bulb Gen3).
 
 Was bleibt: URLs werden in Server-Infrastruktur typischerweise großzügiger
 protokolliert und länger aufbewahrt als Request-Bodies — auf Shellys Servern,
 nicht auf deinen. Das kann ich nicht messen und will darüber nicht spekulieren.
 
-**Gemessen am 2026-08-11:** der Endpunkt akzeptiert den Schlüssel auch im Body.
+**Gemessen am 2026-08-11, nur für den Cover-Endpunkt:** er akzeptiert den Schlüssel auch im Body.
 Ohne Schlüssel antwortet er `401 invalid_token`; mit Schlüssel im Body antwortet
 er auf ein nicht existierendes Gerät `400 no_permissions` — die Authentifizierung
 war also erfolgreich und nur die Berechtigung fehlte. Der Query-Parameter ist
@@ -239,6 +247,9 @@ Logging-Nuance auf fremden Servern zu gewinnen, ist ein schlechtes Geschäft.
 **Wenn du einen Rollladen-Shelly hast und beim Testen helfen magst, sag bitte in
 einem Issue Bescheid** — mehr braucht es nicht.
 
+Der Licht-Endpunkt folgt der Dokumentation, wie sie dasteht; ob er den Schlüssel
+auch im Body annimmt, ist nicht gemessen und wird nicht geraten.
+
 ---
 
 ## Selbst nachprüfen, in zwei Minuten
@@ -248,7 +259,7 @@ Führe das gegen den installierten Code aus
 Nichts davon führt Code von mir aus.
 
 ```bash
-# 1. Jede Stelle, die den Schlüssel benutzt — erwartet: 9 Treffer, alle in api/cloud_control.py
+# 1. Jede Stelle, die den Schlüssel benutzt — erwartet: 12 Treffer, alle in api/cloud_control.py
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 
 # 2. Jede ausgehende Anfrage der gesamten Integration
@@ -292,10 +303,10 @@ genau das, was Leute in öffentliche Issues kopieren. Der Punkt ist lösbar — 
 Werkzeug könnte über Hashes vergleichen und nie etwas Sensibles ausgeben — und
 genau deshalb ist er der *zweite* Grund und nicht der erste.
 
-Wenn du prüfen willst, ob das von HACS Installierte diesem Repository entspricht:
-die Release-ZIPs werden von GitHub Actions aus dem getaggten Commit gebaut, du
-kannst den installierten Ordner also gegen den Quelltext deiner Version
-vergleichen.
+Wenn du prüfen willst, ob das vom Marketplace oder von HACS Installierte diesem
+Repository entspricht: die Release-ZIPs werden von GitHub Actions aus dem
+getaggten Commit gebaut, du kannst den installierten Ordner also gegen den
+Quelltext deiner Version vergleichen.
 
 ---
 

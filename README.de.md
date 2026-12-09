@@ -13,7 +13,8 @@ rein lokale Integration nie sieht (geteilte Geräte, entfernte Standorte, die
 Shelly-BLU-Familie hinter einem Gateway). Deine Steuerung bleibt dabei
 **lokal-first**: die Cloud ist ein Overlay, nie im Steuerweg.
 
-Verfügbar im **[HACS-Default-Store](https://hacs.xyz)** — einfach nach
+Verfügbar im **Marketplace** von Home Assistant (HA 2026.11+) und im
+**[HACS-Default-Store](https://hacs.xyz)** (ältere HA) — einfach nach
 *Shelly Cloud DIY* suchen, keine Custom-Repository-URL nötig.
 
 ---
@@ -363,31 +364,59 @@ Konfigurieren*.
 
 ---
 
-## Installation (HACS)
+## Installation (Marketplace / HACS)
 
-Die Integration ist im **HACS-Default-Store** — eine Custom-Repository-URL ist
-nicht nötig.
+Die Integration ist im **HACS-Default-Katalog**. Seit Home Assistant 2026.11 ist
+dieser Katalog als **Marketplace** in Home Assistant eingebaut; auf älteren
+Versionen installierst du sie über HACS. In beiden Fällen ist keine
+Custom-Repository-URL nötig.
+
+<!-- ha-marketplace:exclude-start -->
+### Home Assistant 2026.11 und neuer — Marketplace
+
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=notDIRK&repository=shelly-cloud-diy-ha&category=integration)
+
+1. **Einstellungen** → **Marketplace** öffnen (nur für Administratoren).
+2. Nach **Shelly Cloud DIY** suchen und den Eintrag öffnen.
+3. **Installieren** wählen. Braucht Home Assistant einen Neustart, meldet es das
+   per Reparatur-Hinweis, der den Neustart auch gleich ausführen kann.
+4. Weiter mit *Credentials besorgen* und *Setup* unten.
+
+Eine separate HACS-Installation ist auf 2026.11 nicht mehr möglich. Hattest du
+vorher HACS, hat das Update deine installierten Integrationen automatisch in den
+Marketplace übernommen — diese eingeschlossen —, und sie bekommen dort weiter
+Updates.
+
+### Home Assistant 2025.11 – 2026.10 — HACS
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=notDIRK&repository=shelly-cloud-diy-ha&category=integration)
 
 1. **HACS** in Home Assistant öffnen.
 2. Nach **Shelly Cloud DIY** suchen.
 3. **Download** klicken und die neueste Version wählen.
 4. Home Assistant neu starten.
 5. Weiter mit *Credentials besorgen* und *Setup* unten.
+<!-- ha-marketplace:exclude-end -->
 
-> 🧪 **Du willst die Geräte-Tausch-Beta?** Fleet-Map und Geräte-Tausch werden in
-> Beta-Releases ausgeliefert (`0.5.0-beta…`). In HACS das Drei-Punkte-Menü der
-> Integration öffnen → **Erneut herunterladen** → **Beta-Versionen anzeigen**
-> aktivieren, dann den neuesten `…-beta`-Build wählen. Beta-Funktionen sind
-> **Opt-in**; die stabile Linie läuft unverändert weiter, wenn du auf einer
-> Nicht-Beta-Version bleibst.
+> 🧪 **Du willst eine Vorabversion?** Manche Funktionen kommen zuerst in
+> Beta-Releases (Fleet-Map und Geräte-Tausch begannen als `0.5.0-beta…`).
+> Beta-Funktionen sind **Opt-in**; die stabile Linie läuft unverändert weiter,
+> wenn du auf einer Nicht-Beta-Version bleibst.
+> - **Marketplace:** Einstellungen → Geräte & Dienste → Marketplace → das Gerät
+>   *Shelly Cloud DIY* öffnen, die standardmäßig deaktivierte Entität
+>   **Pre-release** aktivieren und den Schalter einschalten.
+> - **HACS:** Drei-Punkte-Menü der Integration → **Erneut herunterladen** →
+>   **Beta-Versionen anzeigen** aktivieren, dann den neuesten `…-beta`-Build
+>   wählen.
 
 ### Umstieg vom Custom Repository
 
 Wenn du die Integration früher als HACS-*Custom-Repository* (unter der alten URL
 `notDIRK/shelly-integrator-ha`) eingebunden hattest, ist der Wechsel auf den
 Default-Store-Eintrag gefahrlos — die **Domain bleibt `shelly_cloud_diy`**, also
-bleiben Config-Eintrag, Entities und damit deine Dashboards erhalten. Hinweise
-aus einer echten Migration:
+bleiben Config-Eintrag, Entities und damit deine Dashboards erhalten. Ab Home
+Assistant 2026.11 übernimmt der Marketplace Custom-Repositories unverändert, die
+Hinweise unten gelten daher für HACS. Hinweise aus einer echten Migration:
 
 - **HACS entfernt den überflüssigen Custom-Repository-Eintrag automatisch**,
   sobald das Repo aus dem Default-Store kommt. Wenn dein Custom-Eintrag „von
@@ -406,7 +435,14 @@ aus einer echten Migration:
 
 ### Aktualisieren
 
-Wenn HACS eine neue Version anzeigt:
+**Marketplace (HA 2026.11+):** eine neue Version erscheint als Update für
+*Shelly Cloud DIY* unter **Einstellungen** → **Updates**, neben den Updates von
+Home Assistant selbst. Dort installieren, dann neu starten, wenn der
+Reparatur-Hinweis danach fragt. Bis ein neues Release dort auftaucht, können
+nach meiner Veröffentlichung **mehrere Stunden** vergehen — der Katalog wird alle
+4 Stunden neu erzeugt, der Marketplace liest ihn alle 6 Stunden.
+
+**HACS (HA 2025.11 – 2026.10):** wenn HACS eine neue Version anzeigt:
 
 1. In **HACS** **Shelly Cloud DIY** öffnen → Drei-Punkte-Menü → **Erneut
    herunterladen** und die neueste Version wählen.
@@ -415,7 +451,7 @@ Wenn HACS eine neue Version anzeigt:
 Der Neustart ist der leicht vergessene Schritt. Neue Entities aus einem Release —
 etwa ein Sensor für ein neu unterstütztes Gerät — **erscheinen erst nach dem
 Neustart**. Eine fehlende Entity direkt nach dem Update ist daher fast immer
-„HACS aktualisiert, aber Home Assistant noch nicht neu gestartet" und kein Fehler.
+„aktualisiert, aber Home Assistant noch nicht neu gestartet" und kein Fehler.
 Fehlt eine Entity auch nach dem Neustart, erzwingt ein Reload der Integration
 (Einstellungen → Geräte & Dienste → Shelly Cloud DIY → ⋮ → Neu laden) ein
 frisches Cloud-Polling.
@@ -578,7 +614,7 @@ UI.
 ### 🧪 Geräte-Tausch-Overlay *(Beta — `0.5.0-beta`, Opt-in)*
 
 Ein **Opt-in-Beta**-Overlay für alle, die Shellys sowohl lokal als auch über die
-Cloud betreiben. Installation über HACS **Beta-Versionen anzeigen** (siehe oben).
+Cloud betreiben. Installation als Vorabversion (siehe *Installation* oben).
 Noch nicht fertig — gern ausprobieren, aber noch nicht darauf verlassen.
 
 - **Fleet-Map** — ein *read-only*-Overlay, das jedes Cloud-Gerät seinem lokalen

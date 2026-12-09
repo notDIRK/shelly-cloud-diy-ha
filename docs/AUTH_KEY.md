@@ -45,23 +45,24 @@ Check for yourself:
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 ```
 
-Nine hits, all in that one file, and it is worth knowing what each one is:
+Twelve hits, all in that one file, and it is worth knowing what each one is:
 
 | What it is | Where |
 |---|---|
 | stored on the client instance | `ShellyCloudControl.__init__` |
 | **sent** — form field, v1 endpoints | `_post` |
 | **sent** — JSON body field, v2 metadata | `get_device_configs` |
+| **sent** — query parameter, v2 colour light | `light_set` |
 | **sent** — query parameter, v2 cover | `roller_control` |
-| **not sent** — removing the key from a refusal excerpt before diagnostics keep it (2 hits) | `_refusal_detail` |
+| **not sent** — removing the key, and its URL-encoded forms, from a refusal excerpt before diagnostics or a log line keep it (4 hits) | `_refusal_detail` |
 | not the key — `invalid_auth_key`, Shelly's error code, matched in a refusal body (3 hits: code and two docstrings) | `_names_the_key`, `ShellyCloudAuthError` |
 
-So there are **three** places that transmit it. Every transmission is written
+So there are **four** places that transmit it. Every transmission is written
 out explicitly at the call site; the helper methods do not silently attach
 credentials, which is what makes the `grep` above complete rather than
 indicative.
 
-All three send to `self._base_url`. That value is built once, in
+All four send to `self._base_url`. That value is built once, in
 `_normalise_base_url`, from the server address **you** typed during setup
 (e.g. `shelly-42-eu.shelly.cloud`, shown in the app on the same screen as the
 key). There is no second destination for the key anywhere in the code, and no
@@ -82,7 +83,11 @@ that **you** configure yourself — see below.
 
 **Not into the logs.** Turning on debug logging for this integration does not
 print the key. The log lines that mention `auth_key` at all are messages *about*
-a rejection ("auth_key rejected — skipping"), never the value.
+a rejection ("auth_key rejected — skipping"), never the value. When Shelly
+refuses a command, the error that gets logged names the endpoint, the HTTP
+status and Shelly's answer with the key cut out — never the request address,
+which for the two query-parameter commands below would contain the key. (Up to
+v0.18.4 it did contain it for a refused cover command; fixed in v0.18.5.)
 
 ```bash
 grep -rn "_LOGGER" custom_components/shelly_cloud_diy/ | grep -i "auth\|key\|token"
@@ -196,8 +201,10 @@ no sign-in is asked for, no token is stored, and no connection is opened.
 
 ## One wart, stated plainly
 
-One of the three transmissions — the Gen2 cover command in `roller_control` —
-passes the key as a **query parameter** rather than in the request body.
+Two of the four transmissions — the Gen2+ cover command in `roller_control` and
+the Gen2+ colour light command in `light_set` — pass the key as a **query
+parameter** rather than in the request body. That is where Shelly's v2 docs put
+it for every control endpoint.
 
 Three things keep this small, and one thing keeps it on the list:
 
@@ -207,13 +214,14 @@ Three things keep this small, and one thing keeps it on the list:
   (`https://` is added automatically if you leave the scheme off. If you
   deliberately typed an `http://` address at setup, this does not hold — and
   neither does any of the rest, so do not do that.)
-- It only happens when you actually operate a cover.
+- It only happens when you actually operate a cover or a Gen2+ colour light
+  (e.g. a Multicolor Bulb Gen3).
 
 What remains is that URLs tend to be logged more liberally, and retained longer,
 than request bodies — on Shelly's servers, not on yours. I cannot measure that
 and will not speculate about it.
 
-**Measured on 2026-08-11:** the endpoint accepts the key in the request body
+**Measured on 2026-08-11, for the cover endpoint only:** it accepts the key in the request body
 too. Sending no key returns `401 invalid_token`; sending it in the body returns
 `400 no_permissions` for a non-existent device — meaning authentication
 succeeded and only authorization failed. So the query parameter is **not
@@ -226,6 +234,9 @@ logging nuance on someone else's servers, is a bad trade. **If you own a cover
 Shelly and are willing to test it, please say so in an issue** — that is all
 this needs.
 
+The light endpoint follows the documentation as written; whether it accepts the
+key in the body has not been measured, and will not be guessed.
+
 ---
 
 ## Check it yourself, in two minutes
@@ -235,7 +246,7 @@ Run these against the installed code
 them run anything I wrote.
 
 ```bash
-# 1. Every place the key is used — expect 9 hits, all in api/cloud_control.py
+# 1. Every place the key is used — expect 12 hits, all in api/cloud_control.py
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 
 # 2. Every outbound request in the whole integration
@@ -277,9 +288,9 @@ paste into public issues. That one is solvable — the tool could compare hashes
 and never print anything sensitive — which is precisely why it is the *second*
 reason and not the first.
 
-If you want to verify that what HACS installed matches this repository: release
-ZIPs are built by GitHub Actions from the tagged commit, so you can diff the
-installed folder against the source for the version you are running.
+If you want to verify that what the Marketplace or HACS installed matches this
+repository: release ZIPs are built by GitHub Actions from the tagged commit, so
+you can diff the installed folder against the source for the version you are running.
 
 ---
 

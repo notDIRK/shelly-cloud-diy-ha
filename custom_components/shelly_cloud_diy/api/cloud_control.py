@@ -7,6 +7,8 @@ Thin async wrapper around the documented Cloud Control API endpoints:
 - ``POST /device/relay/control``   — turn relay channels on/off/toggle
 - ``POST /device/light/control``   — turn / dim light channels
 - ``POST /device/relay/roller/control`` — cover / roller open/close/stop/to_pos
+- ``POST /v2/devices/api/set/cover``   — Gen2+ cover, per channel
+- ``POST /v2/devices/api/set/light``   — Gen2+ colour lights (mode, colour, white)
 - ``POST /v2/devices/api/get``     — v2 JSON endpoint for device metadata
   (settings, names); auth_key goes in the JSON body, NOT as Bearer header.
 
@@ -45,15 +47,17 @@ Rules this module keeps, each one user-visible:
    ``entry.data``. Diagnostics downloads get attached to public bug reports.
 
 Every site that transmits the key is marked ``# CREDENTIAL:`` below, so the
-three transmissions can be enumerated by reading, not by inference.
+four transmissions can be enumerated by reading, not by inference.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus
 
 import aiohttp
 
@@ -118,6 +122,16 @@ _SERVICE_KEY_RE = re.compile(r"^service:\d+$")
 # Max device ids per v2 ``/devices/api/get`` request. Shelly caps the batch;
 # 10 is conservative and keeps each request light. (#9)
 _V2_CONFIG_BATCH = 10
+
+
+def _json_or_none(text: str) -> Any:
+    """Parse a command endpoint's body if it is JSON, else ``None``."""
+    if not text.strip():
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 class ShellyCloudError(Exception):
@@ -234,8 +248,23 @@ class ShellyCloudControl:
         arbitrary remote text into a file.
         """
         excerpt = " ".join(text.split())
-        if self._auth_key and self._auth_key in excerpt:
-            excerpt = excerpt.replace(self._auth_key, "<redacted>")
+        if self._auth_key:
+            # The plain key and the forms a server would echo it in after
+            # reading it out of a query string: percent-encoded (``/`` and
+            # ``=`` become ``%2F`` / ``%3D``) and form-encoded (``+`` becomes
+            # ``%2B``, a space ``+``). Longest first, so no form is left half
+            # replaced by a shorter one that is a prefix of it. Matched
+            # without regard to case, because percent-escapes may come back
+            # as ``%2f``; over-redacting a look-alike costs nothing.
+            forms = {
+                self._auth_key,
+                quote(self._auth_key, safe=""),
+                quote_plus(self._auth_key),
+            }
+            for form in sorted(forms, key=len, reverse=True):
+                excerpt = re.sub(
+                    re.escape(form), "<redacted>", excerpt, flags=re.IGNORECASE
+                )
         return excerpt[:_MAX_REFUSAL_DETAIL_LEN]
 
     @staticmethod
@@ -262,7 +291,7 @@ class ShellyCloudControl:
         back off properly.
         """
         url = f"{self._base_url}{path}"
-        # CREDENTIAL (sent 1/3): form field on every v1 endpoint. Destination is
+        # CREDENTIAL (sent 1/4): form field on every v1 endpoint. Destination is
         # ``self._base_url`` — i.e. the server URI the user entered, nothing
         # else. ``payload`` must never reach a log record. (docs/AUTH_KEY.md)
         payload = {"auth_key": self._auth_key}
@@ -339,8 +368,15 @@ class ShellyCloudControl:
         path: str,
         payload: dict[str, Any],
         params: dict[str, Any] | None = None,
+        *,
+        command: bool = False,
     ) -> Any:
         """POST a JSON request and return the parsed JSON body.
+
+        ``command=True`` is for the v2 control endpoints, where Shelly
+        documents success as "HTTP 200" and nothing about the body: any 2xx
+        is then success, and a body that is empty or not JSON returns
+        ``None`` instead of raising.
 
         Used by v2 endpoints, which take a JSON body and return a JSON array
         or object directly — not the v1 ``{"isok": …, "data": …}`` envelope.
@@ -355,6 +391,13 @@ class ShellyCloudControl:
         url = f"{self._base_url}{path}"
 
         data: Any = None
+        # Built inside the handler, raised outside it. Raising in the
+        # ``except`` would chain the aiohttp error as ``__context__`` (and
+        # ``from err`` as ``__cause__``), and both a timeout's and a client
+        # error's text carry the request URL — which on the v2 command
+        # endpoints holds the auth_key. Home Assistant prints the whole chain
+        # whenever it logs the error with a traceback.
+        failure: ShellyCloudTransportError | None = None
         for attempt in range(2):
             try:
                 async with self._session.post(
@@ -387,14 +430,39 @@ class ShellyCloudControl:
                         raise ShellyCloudRateLimitError(
                             "Rate limit exceeded (1 req/s)"
                         )
-                    response.raise_for_status()
-                    data = await response.json(content_type=None)
+                    if response.status >= 400:
+                        # Not ``raise_for_status()``: its error embeds the full
+                        # request URL, and the v2 command endpoints carry the
+                        # key in the query string — so the old path put the
+                        # auth_key into every log line and exception message of
+                        # a refused cover command. Path, status and a key-free
+                        # excerpt of Shelly's own answer are what a report needs.
+                        body_text = await response.text()
+                        raise ShellyCloudTransportError(
+                            f"Shelly Cloud answered HTTP {response.status} on "
+                            f"{path}: {self._refusal_detail(body_text)}"
+                        )
+                    if command:
+                        data = _json_or_none(await response.text())
+                    else:
+                        data = await response.json(content_type=None)
                     break
-            except asyncio.TimeoutError as err:
-                raise ShellyCloudTransportError(f"Timeout calling {path}") from err
+            except asyncio.TimeoutError:
+                # aiohttp's own timeouts name the URL ("Connection timeout to
+                # host <url>"), so not even the type of this one is kept.
+                failure = ShellyCloudTransportError(f"Timeout calling {path}")
+                break
             except aiohttp.ClientError as err:
-                raise ShellyCloudTransportError(f"HTTP error calling {path}: {err}") from err
+                # NEVER interpolate ``err`` here, for the same reason as in
+                # api/oauth.py: a ClientResponseError's text includes the
+                # request URL, which on this path can hold the auth_key.
+                failure = ShellyCloudTransportError(
+                    f"HTTP error calling {path} ({type(err).__name__})"
+                )
+                break
 
+        if failure is not None:
+            raise failure from None
         return data
 
     # ── Status endpoints ────────────────────────────────────────────────
@@ -586,7 +654,7 @@ class ShellyCloudControl:
             if offset:
                 # Space successive requests out under the 1 req/s limit.
                 await asyncio.sleep(_RATE_LIMIT_BACKOFF_S)
-            # CREDENTIAL (sent 2/3): JSON body field. The v2 API takes the key
+            # CREDENTIAL (sent 2/4): JSON body field. The v2 API takes the key
             # in the body, not as a Bearer header. Passed explicitly here
             # rather than injected by ``_post_json`` so that every transmission
             # stays greppable. (docs/AUTH_KEY.md)
@@ -691,6 +759,84 @@ class ShellyCloudControl:
         )
         return body.get("data", {})
 
+    async def light_set(
+        self,
+        device_id: str,
+        *,
+        channel: int = 0,
+        on: bool | None = None,
+        mode: str | None = None,
+        brightness: int | None = None,
+        temperature: int | None = None,
+        red: int | None = None,
+        green: int | None = None,
+        blue: int | None = None,
+        white: int | None = None,
+        gain: int | None = None,
+    ) -> dict[str, Any]:
+        """Control a light through the documented v2 ``set/light`` endpoint.
+
+        Used for the Gen2+ colour light components (``rgb`` / ``rgbw`` /
+        ``cct`` / ``rgbcct``), whose colour and colour temperature the
+        deprecated v1 ``/device/light/control`` cannot switch between: v2 is
+        the only documented call with a ``mode``. Parameters and ranges as in
+        the Cloud Control API v2 docs (Communication v2.0-beta, "Light"):
+        ``mode`` is ``color`` or ``white``; ``brightness`` (0..100) and
+        ``temperature`` (2700..7000 K) belong to white mode; ``red`` /
+        ``green`` / ``blue`` / ``white`` (0..255) and ``gain`` (0..100) to
+        colour mode. Only the parameters that are not ``None`` are sent.
+
+        The docs do not say how the cloud maps these onto a Gen3 bulb's
+        ``rgbcct`` component; that mapping is what #66 has to confirm.
+        """
+        if mode is not None and mode not in ("color", "white"):
+            raise ValueError(f"Invalid light mode: {mode!r}")
+        for name, value, high in (
+            ("brightness", brightness, 100),
+            ("gain", gain, 100),
+            ("red", red, 255),
+            ("green", green, 255),
+            ("blue", blue, 255),
+            ("white", white, 255),
+        ):
+            if value is not None and not 0 <= value <= high:
+                raise ValueError(f"{name} must be 0..{high}")
+        if temperature is not None and not 2700 <= temperature <= 7000:
+            raise ValueError("temperature must be 2700..7000")
+
+        command: dict[str, Any] = {
+            key: value
+            for key, value in (
+                ("on", on),
+                ("mode", mode),
+                ("brightness", brightness),
+                ("temperature", temperature),
+                ("red", red),
+                ("green", green),
+                ("blue", blue),
+                ("white", white),
+                ("gain", gain),
+            )
+            if value is not None
+        }
+        if not command:
+            # The docs make ``on`` required when nothing else is given; an
+            # empty command is a caller bug, not something to send.
+            raise ValueError("light_set needs at least one parameter")
+
+        # CREDENTIAL (sent 3/4): query parameter, because that is where the
+        # v2 docs place it for every control endpoint. Same wart, same
+        # mitigations and same residual as the cover command below; see
+        # docs/AUTH_KEY.md. A refusal is reported by _post_json without the
+        # URL, so the key does not reach a log line through an error either.
+        data = await self._post_json(
+            "/v2/devices/api/set/light",
+            {"id": device_id, "channel": channel, **command},
+            params={"auth_key": self._auth_key},
+            command=True,
+        )
+        return data if isinstance(data, dict) else {}
+
     async def roller_control(
         self,
         device_id: str,
@@ -720,7 +866,7 @@ class ShellyCloudControl:
             # v2 cover endpoint: a single ``position`` field carries either the
             # direction string or the numeric target position.
             #
-            # CREDENTIAL (sent 3/3) — and the one wart, documented as such in
+            # CREDENTIAL (sent 4/4) — and the wart it shares with ``light_set``, documented in
             # docs/AUTH_KEY.md: the key rides in the QUERY STRING here, not the
             # body. The recipient is Shelly, who issued it, and the connection
             # is HTTPS, so this is not disclosure to a third party — but URLs
@@ -745,6 +891,7 @@ class ShellyCloudControl:
                 "/v2/devices/api/set/cover",
                 {"id": device_id, "channel": channel, "position": position},
                 params={"auth_key": self._auth_key},
+                command=True,
             )
             return data if isinstance(data, dict) else {}
 
