@@ -115,6 +115,8 @@ def lights(devices: dict[str, dict[str, Any]], monkeypatch) -> tuple[_Coordinato
     asyncio.run(
         light_platform.async_setup_entry(hass, entry, lambda ents: added.extend(ents))
     )
+    for entity in added:
+        entity.async_write_ha_state = lambda: None  # no hass in a unit test
     return coord, {e.unique_id: e for e in added}
 
 
@@ -179,6 +181,34 @@ def test_colour_ids_live_apart_from_plain_light_ids(monkeypatch) -> None:
     }
     _, ents = lights({"aa0000000009": status}, monkeypatch)
     assert sorted(ents) == ["aa0000000009_light_0", "aa0000000009_rgb_0"]
+    # Two light components, so the colour one names its kind; the plain
+    # light keeps the name it always had.
+    assert ents["aa0000000009_light_0"].name == "Light"
+    assert ents["aa0000000009_rgb_0"].name == "RGB light"
+
+
+def test_mixed_colour_components_name_their_kind(monkeypatch) -> None:
+    status = {
+        "rgb:0": {"id": 0, "output": True, "brightness": 50, "rgb": [1, 2, 3]},
+        "cct:0": {"id": 0, "output": True, "brightness": 50, "ct": 3000},
+        "cct:1": {"id": 1, "output": True, "brightness": 50, "ct": 3000},
+    }
+    _, ents = lights({"aa000000000a": status}, monkeypatch)
+    assert {uid: e.name for uid, e in ents.items()} == {
+        "aa000000000a_rgb_0": "RGB light",
+        "aa000000000a_cct_0": "CCT light",
+        "aa000000000a_cct_1": "CCT light 2",
+    }
+
+
+def test_a_payload_that_is_not_an_object_does_not_count_as_a_light(monkeypatch) -> None:
+    """Negative control for the kind names: the second key is unreadable."""
+    status = {
+        "rgbcct:0": copy.deepcopy(DOC_RGBCCT),
+        "rgb:0": None,
+    }
+    _, ents = lights({BULB: status}, monkeypatch)
+    assert {uid: e.name for uid, e in ents.items()} == {f"{BULB}_rgbcct_0": "Light"}
 
 
 def test_the_bulb_gets_power_and_energy_sensors(monkeypatch) -> None:
@@ -454,3 +484,101 @@ def test_the_edges_of_the_documented_ranges_are_accepted(monkeypatch) -> None:
                                  red=255, white=0, mode="color"))
     asyncio.run(client.light_set(BULB, temperature=7000))
     assert len(calls) == 2
+
+
+# ── Optimistic state after an accepted command (review of #66) ───────
+
+
+def test_an_accepted_colour_shows_at_once(monkeypatch) -> None:
+    _, light = bulb(monkeypatch, mode="cct", output=False)
+    asyncio.run(light.async_turn_on(rgb_color=(255, 64, 0), brightness=255))
+    assert light.is_on is True
+    assert light.color_mode == ColorMode.RGB
+    assert light.rgb_color == (255, 64, 0)
+    assert light.brightness == 255
+
+
+def test_an_accepted_colour_temperature_shows_at_once(monkeypatch) -> None:
+    _, light = bulb(monkeypatch)
+    asyncio.run(light.async_turn_on(color_temp_kelvin=3000, brightness=64))
+    assert light.color_mode == ColorMode.COLOR_TEMP
+    assert light.color_temp_kelvin == 3000
+    assert light.brightness == _pct(25)
+
+
+def test_an_accepted_off_shows_at_once(monkeypatch) -> None:
+    _, light = bulb(monkeypatch)
+    asyncio.run(light.async_turn_off())
+    assert light.is_on is False
+
+
+def test_a_refused_command_leaves_the_state_alone(monkeypatch) -> None:
+    """Negative control: the same off, but the coordinator raises."""
+    coord, light = bulb(monkeypatch)
+
+    async def _refuse(*_: Any) -> None:
+        raise HomeAssistantError("refused")
+
+    coord.async_set_light = _refuse
+    with pytest.raises(HomeAssistantError):
+        asyncio.run(light.async_turn_off())
+    assert light.is_on is True
+
+
+def test_an_ignored_command_snaps_back_after_the_grace_window(monkeypatch) -> None:
+    """The cloud said yes, the bulb did nothing: the poll wins in the end."""
+    from custom_components.shelly_cloud_diy.entities import base
+
+    now = [1000.0]
+    monkeypatch.setattr(base.time, "monotonic", lambda: now[0])
+    _, light = bulb(monkeypatch)
+    asyncio.run(light.async_turn_off())
+    assert light.is_on is False
+    now[0] += base.OPTIMISTIC_GRACE_S
+    assert light.is_on is True, "the bulb still reports on, so on it is"
+
+
+def _pct(percent: int) -> int:
+    return round(255 * percent / 100)
+
+
+# ── Reauthentication (review of #66) ──────────────────────────────────
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_only_a_refusal_naming_the_key_asks_for_a_new_one(monkeypatch, confirmed) -> None:
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    from custom_components.shelly_cloud_diy.api.cloud_control import ShellyCloudAuthError
+
+    api = _Api(ShellyCloudAuthError("refused", confirmed=confirmed, status=401))
+    coordinator, scheduled = _coordinator(api, monkeypatch)
+    reauth: list = []
+    coordinator._entry = SimpleNamespace(async_start_reauth=lambda hass: reauth.append(hass))
+    with pytest.raises(HomeAssistantError) as excinfo:
+        asyncio.run(coordinator.async_set_light(BULB, 0, {"on": True}))
+    assert isinstance(excinfo.value, ConfigEntryAuthFailed) is confirmed
+    assert len(reauth) == (1 if confirmed else 0)
+    assert scheduled == []
+
+
+def test_a_non_json_2xx_through_the_real_client_is_success(monkeypatch) -> None:
+    """End to end from the HTTP answer: "OK" must not become an error."""
+
+    class _Resp:
+        status = 200
+
+        async def text(self) -> str:
+            return "OK"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: Any) -> None:
+            return None
+
+    session = SimpleNamespace(post=lambda *a, **k: _Resp())
+    client = ShellyCloudControl(session, "shelly-42-eu.shelly.cloud", FAKE_KEY)  # type: ignore[arg-type]
+    coordinator, scheduled = _coordinator(client, monkeypatch)  # type: ignore[arg-type]
+    asyncio.run(coordinator.async_set_light(BULB, 0, {"on": True}))
+    assert scheduled == [coordinator_module.POST_COMMAND_REFRESH_DELAY]

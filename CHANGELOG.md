@@ -20,12 +20,20 @@ which has no release pages.
   components and mapped as the built-in Shelly integration does. Commands go
   through Shelly's documented v2 light endpoint, so they work **without**
   turning on cloud control. That endpoint's handling of a Gen3 bulb is not
-  documented in detail and has not been tried on a real bulb yet: if a
-  command is refused you now get Shelly's answer as an error instead of
-  nothing happening silently, and the light shows what the bulb actually
-  did at the next poll rather than assuming the command worked. Existing
-  lights (Gen1 RGBW2 / Bulb, Gen2+ `light` channels) are unchanged.
-  Reported by @matteodamico in #66.
+  documented in detail and has not been tried on a real bulb yet. If Shelly
+  refuses a command you get its answer as an error instead of nothing
+  happening silently. If Shelly accepts it, the light shows the new state
+  straight away, as the other lights do, and Home Assistant checks back two
+  seconds later; should the bulb have ignored a command Shelly accepted, the
+  light falls back to the bulb's real state within about ten seconds. On a
+  device with more than one light output the colour lights name their kind
+  ("RGB light", "CCT light"); a device with one light, like the bulb, keeps
+  "Light". The light endpoint addresses an output by channel number only, so
+  on a device that mixes light types under the same number it is not
+  documented which one a command reaches — no such device is known. A
+  refusal that names the cloud key as invalid asks for a new one, as a
+  failed poll does. Existing lights (Gen1 RGBW2 / Bulb, Gen2+ `light`
+  channels) are unchanged. Reported by @matteodamico in #66.
 - **Security fix: a refused cover command no longer writes your cloud key
   into the Home Assistant log.** The Gen2+ cover command carries the key in
   the address, as Shelly documents it, and when Shelly answered with an error

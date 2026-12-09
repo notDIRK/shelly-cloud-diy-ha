@@ -75,12 +75,27 @@ async def async_setup_entry(
         # unique ids (``<device>_<kind>_<N>``), so they can never collide with
         # the ``<device>_light_<N>`` ids above. Only a dict payload counts, as
         # for every other component: without one there is nothing to read.
+        #
+        # On a device with more than one light component of any kind, the
+        # colour lights carry their kind in the name ("RGB light", "CCT
+        # light") so they cannot share a name with each other or with a
+        # plain ``light:N``. A device with one light — the bulb — keeps
+        # plain "Light". The plain ``light:N`` names above never change.
+        light_components = sum(
+            1
+            for key, value in status.items()
+            if re.match(r"light:\d+$", key)
+            or (COLOR_LIGHT_KEY_RE.match(key) and isinstance(value, dict))
+        )
         for key, value in status.items():
             if (match := COLOR_LIGHT_KEY_RE.match(key)) and isinstance(value, dict):
                 unique_id = f"{device_id}_{match.group(1)}_{match.group(2)}"
                 if unique_id not in created_entities:
                     created_entities.add(unique_id)
-                    entities.append(ShellyColorLight(coordinator, device_id, key))
+                    entities.append(ShellyColorLight(
+                        coordinator, device_id, key,
+                        name_with_kind=light_components > 1,
+                    ))
 
         if entities:
             _LOGGER.info("Created %d lights for %s", len(entities), device_id)
@@ -351,15 +366,32 @@ class ShellyColorLight(ShellyBaseEntity, LightEntity):
     (+ ``white`` on RGBW) and ``gain`` as the brightness. ``mode`` is sent
     only to ``rgbcct``, the one kind that has two. How the cloud maps this
     onto a Gen3 component is not documented and not yet confirmed on a real
-    bulb — so a refusal is raised, not logged, and no optimistic state is
-    written: the next poll shows what the bulb really did.
+    bulb — so a refusal is raised, not logged.
+
+    **Addressing is by channel only.** ``set/light`` takes ``id`` (the
+    device) and ``channel``, nothing that names the component kind. On a
+    device with one light component that is unambiguous. On a device with
+    several light components of different kinds sharing an index (e.g. a
+    ``light:0`` beside an ``rgb:0``) the docs do not say which one channel 0
+    reaches — unverified, and no documented device is known to do this.
+
+    **State after a command** is written optimistically once Shelly accepted
+    it (any 2xx), as the existing lights do, and a refresh is asked for
+    after two seconds. The overlay holds until the poll confirms it or the
+    grace window of the base class runs out; a command the cloud accepted
+    and the bulb ignored therefore snaps back at the first poll after that.
     """
+
+    #: Kind label used in the name on devices with several light components.
+    _KIND_LABEL = {"rgb": "RGB", "rgbw": "RGBW", "cct": "CCT", "rgbcct": "RGBCCT"}
 
     def __init__(
         self,
         coordinator: ShellyCloudCoordinator,
         device_id: str,
         component_key: str,
+        *,
+        name_with_kind: bool = False,
     ) -> None:
         """Initialise the light for one colour component key."""
         match = COLOR_LIGHT_KEY_RE.match(component_key)
@@ -372,7 +404,8 @@ class ShellyColorLight(ShellyBaseEntity, LightEntity):
         # reads that attribute to tell which status key an entity covers.
         self._component_key = component_key
         self._attr_unique_id = f"{device_id}_{kind}_{index}"
-        self._attr_name = "Light" if index == 0 else f"Light {index + 1}"
+        base = f"{self._KIND_LABEL[kind]} light" if name_with_kind else "Light"
+        self._attr_name = base if index == 0 else f"{base} {index + 1}"
         self._attr_min_color_temp_kelvin = COLOR_LIGHT_MIN_KELVIN
         self._attr_max_color_temp_kelvin = COLOR_LIGHT_MAX_KELVIN
         self._attr_supported_color_modes = {
@@ -383,9 +416,43 @@ class ShellyColorLight(ShellyBaseEntity, LightEntity):
         }[kind]
 
     def _component(self) -> dict[str, Any]:
-        """This component's raw status object, or an empty one."""
+        """This component's status, with any pending optimistic overlay."""
         component = self.device_status.get(self._component_key)
-        return component if isinstance(component, dict) else {}
+        return self._apply_optimistic(
+            component if isinstance(component, dict) else {}
+        )
+
+    @staticmethod
+    def _expected_status(command: dict[str, Any]) -> dict[str, Any]:
+        """The status fields an accepted ``set/light`` command should produce.
+
+        The inverse of :meth:`_turn_on_command`, in the component's own field
+        names, so the overlay sits on the dict the readers already read.
+        """
+        expected: dict[str, Any] = {"output": command["on"]}
+        for field in ("gain", "brightness"):
+            if field in command:
+                expected["brightness"] = command[field]
+        if "red" in command:
+            expected["rgb"] = [command["red"], command["green"], command["blue"]]
+        if "white" in command:
+            expected["white"] = command["white"]
+        if "temperature" in command:
+            expected["ct"] = command["temperature"]
+        if "mode" in command:
+            expected["mode"] = "cct" if command["mode"] == "white" else "rgb"
+        return expected
+
+    async def _send(self, command: dict[str, Any]) -> None:
+        """Send, and on acceptance show the expected state until confirmed.
+
+        ``async_set_light`` raises on every refusal, so reaching the overlay
+        means Shelly answered 2xx.
+        """
+        await self.coordinator.async_set_light(
+            self._device_id, self._channel, command
+        )
+        self._set_optimistic(self._expected_status(command))
 
     def _in_white_mode(self) -> bool:
         """Whether the light is currently showing its white (CCT) channel."""
@@ -493,12 +560,8 @@ class ShellyColorLight(ShellyBaseEntity, LightEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on, optionally with brightness, colour or white."""
-        await self.coordinator.async_set_light(
-            self._device_id, self._channel, self._turn_on_command(**kwargs)
-        )
+        await self._send(self._turn_on_command(**kwargs))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        await self.coordinator.async_set_light(
-            self._device_id, self._channel, {"on": False}
-        )
+        await self._send({"on": False})

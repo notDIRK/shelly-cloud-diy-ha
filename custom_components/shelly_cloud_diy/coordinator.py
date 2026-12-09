@@ -2315,13 +2315,26 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         to the log would look exactly like a bulb that ignored the command,
         and the user who has to confirm it needs to see Shelly's answer.
 
-        No optimistic state is written by the caller either: the delayed
-        refresh below asks the poll what the bulb actually did.
+        Returning normally means Shelly answered 2xx; the entity then shows
+        the expected state optimistically, and the delayed refresh below asks
+        the poll what the bulb actually did.
         """
         try:
             await self._api.light_set(device_id, channel=channel, **command)
         except ValueError as err:
+            # Only light_set's own range checks: a 2xx body that is not JSON
+            # is success on this endpoint and never arrives here.
             raise HomeAssistantError(f"Invalid light command: {err}") from err
+        except ShellyCloudAuthError as err:
+            # Same rule as the poll (#50): only a refusal that names the key
+            # is proof, and only proof asks the user for a new one. An
+            # unexplained 401 stays an ordinary failed command.
+            if err.confirmed:
+                self._entry.async_start_reauth(self.hass)
+                raise ConfigEntryAuthFailed(str(err)) from err
+            raise HomeAssistantError(
+                f"Shelly Cloud refused the light command for {device_id}: {err}"
+            ) from err
         except ShellyCloudError as err:
             raise HomeAssistantError(
                 f"Shelly Cloud did not accept the light command for "
