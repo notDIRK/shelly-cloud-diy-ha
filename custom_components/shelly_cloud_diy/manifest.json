@@ -22,5 +22,5 @@
   "requirements": [
     "aioshelly>=13.0.0"
   ],
-  "version": "0.18.5"
+  "version": "0.18.6"
 }

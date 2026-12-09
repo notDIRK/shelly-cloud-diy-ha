@@ -2263,6 +2263,11 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         Returns:
             ``{"data": {…}}`` on success, or ``None`` on failure (error logged).
+
+        Raises:
+            HomeAssistantError: Shelly refused the command on authentication
+                grounds — see :meth:`_command_auth_error`, which also starts
+                the reauth flow when the refusal names the key.
         """
         try:
             if cmd == "relay":
@@ -2298,8 +2303,11 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 return None
 
         except ShellyCloudAuthError as err:
-            _LOGGER.error("Auth rejected while sending %s to %s: %s", cmd, device_id, err)
-            raise ConfigEntryAuthFailed(str(err)) from err
+            # Raised from a service call, ConfigEntryAuthFailed would only be
+            # an error message: Home Assistant starts the reauth flow for it
+            # only during setup or a coordinator update. The helper starts
+            # it itself, and only when Shelly named the key. (#50)
+            raise self._command_auth_error(err, cmd, device_id) from None
         except ShellyCloudError as err:
             _LOGGER.error("Command %s for %s failed: %s", cmd, device_id, err)
             return None
@@ -2340,15 +2348,7 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # is success on this endpoint and never arrives here.
             raise HomeAssistantError(f"Invalid light command: {err}") from err
         except ShellyCloudAuthError as err:
-            # Same rule as the poll (#50): only a refusal that names the key
-            # is proof, and only proof asks the user for a new one. An
-            # unexplained 401 stays an ordinary failed command.
-            if err.confirmed:
-                self._entry.async_start_reauth(self.hass)
-                raise ConfigEntryAuthFailed(str(err)) from err
-            raise HomeAssistantError(
-                f"Shelly Cloud refused the light command for {device_id}: {err}"
-            ) from err
+            raise self._command_auth_error(err, "light", device_id) from None
         except ShellyCloudError as err:
             raise HomeAssistantError(
                 f"Shelly Cloud did not accept the light command for "
@@ -2359,6 +2359,52 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             await self.async_request_refresh()
 
         async_call_later(self.hass, POST_COMMAND_REFRESH_DELAY, _delayed_refresh)
+
+    def _command_auth_error(
+        self, err: ShellyCloudAuthError, command: str, device_id: str
+    ) -> HomeAssistantError:
+        """Turn a refused HTTP command into the error the user should see.
+
+        One rule for every HTTP command path, the same one the poll follows
+        (#50): only a refusal that names the key is proof that the key is
+        dead, and only proof asks the user for a new one. An unexplained
+        401/403 stays an ordinary failed command.
+
+        ``ConfigEntryAuthFailed`` is deliberately not used. Raised from an
+        entity service call it is just an error message — Home Assistant
+        opens the reauth flow for it only during setup or a coordinator
+        update — so the flow is started here, explicitly. Home Assistant
+        starts no second reauth flow while one is open for the entry, so
+        repeated refusals ask once.
+
+        The message is built from the command, the device and the status
+        only, never from ``err``: the refusal's text is remote input, and
+        nothing on this path may carry the key into a log or the UI.
+        """
+        if err.confirmed:
+            _LOGGER.warning(
+                "Shelly Cloud named the Authorization cloud key as invalid "
+                "while sending %s to %s; asking for a new key",
+                command,
+                device_id,
+            )
+            self._entry.async_start_reauth(self.hass)
+            return HomeAssistantError(
+                f"Shelly Cloud rejected the Authorization cloud key while "
+                f"sending the {command} command to {device_id}; enter a new "
+                f"key when Home Assistant asks for it"
+            )
+        status = err.status if isinstance(err.status, int) else "?"
+        _LOGGER.warning(
+            "Shelly Cloud refused %s for %s (HTTP %s) without naming a reason",
+            command,
+            device_id,
+            status,
+        )
+        return HomeAssistantError(
+            f"Shelly Cloud refused the {command} command for {device_id} "
+            f"(HTTP {status}) without naming a reason"
+        )
 
     @staticmethod
     def _normalise_turn(action: Any) -> str | None:
