@@ -9,6 +9,20 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.6 — unreleased
+
+- **Fixed: a command refused because of the cloud key now asks for a new
+  one.** When Shelly refused a cover command (and, in the same way, a switch
+  or Gen1 light command) on authentication grounds, the integration reported
+  it as a dead key but never actually opened the "enter a new key" dialog —
+  Home Assistant only does that for a failed poll, not for a failed button
+  press. Now every command follows the rule the poll has used since #50: if
+  Shelly names the cloud key as invalid, the reauthentication dialog opens
+  (once, however many commands fail) and the command shows an error; if
+  Shelly refuses without saying why, the command shows an error and nothing
+  else happens. The error text never contains the key. Colour lights already
+  opened the dialog and now share the same code. Found in review.
+
 ## v0.18.5 — 2026-12-09
 
 ### ⚠ Security: your cloud key could end up in the Home Assistant log
