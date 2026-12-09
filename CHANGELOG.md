@@ -9,7 +9,35 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## v0.18.5 — unreleased
+## v0.18.5 — 2026-12-09
+
+### ⚠ Security: your cloud key could end up in the Home Assistant log
+
+**Affected:** versions 0.5.8 to 0.18.4, only if you control a **Gen2+ cover**
+(roller shutter, blind) through this integration and a cover command failed.
+Shelly documents the Gen2+ cover command with the cloud key in the request
+address. When Shelly answered with an HTTP error, the full address — key
+included — went into the error message, and that message is written to the
+Home Assistant log ("Command roller … failed"). With debug logging on, a
+timeout or network error on that command could also show the address in a
+logged traceback.
+
+**Not affected:** polling, switches, lights and every other request, which
+send the key in the request body. The key was never sent anywhere except
+Shelly; it was only written to your own log file.
+
+**What to do if you are affected:** search your Home Assistant log for
+"Command roller" or for your key. If it is there and you have shared that log
+anywhere (an issue, a forum post), change your Shelly password — that issues
+a new key and makes the old one useless — then enter the new key via
+Settings → Devices & services → Shelly Cloud DIY → ⋮ → Reconfigure.
+
+**Fixed:** error messages now name only the endpoint, the HTTP status and
+Shelly's own answer with the key removed (plain or URL-encoded), and network
+errors and timeouts no longer carry the original error, whose text names the
+address. Found while adding #66.
+
+### Changes
 
 - **New: Shelly Multicolor Bulb Gen3 and the other Gen2+ colour lights.** A
   device's `rgbcct`, `rgb`, `rgbw` and `cct` light components now become a
@@ -34,18 +62,6 @@ which has no release pages.
   refusal that names the cloud key as invalid asks for a new one, as a
   failed poll does. Existing lights (Gen1 RGBW2 / Bulb, Gen2+ `light`
   channels) are unchanged. Reported by @matteodamico in #66.
-- **Security fix: a refused cover command no longer writes your cloud key
-  into the Home Assistant log.** The Gen2+ cover command carries the key in
-  the address, as Shelly documents it, and when Shelly answered with an error
-  the full address — key included — ended up in the error message that is
-  logged. The message now names only the endpoint, the HTTP status and
-  Shelly's own answer with the key removed, in plain or URL-encoded form.
-  Network errors and timeouts no longer carry the original error along, whose
-  text names the address too and which appeared in logged tracebacks. If you
-  operate a Gen2+ cover through this integration and have seen "Command
-  roller … failed" in your log, consider
-  changing your Shelly password, which issues a new key, and searching your
-  log for the old one before sharing it. Found while adding #66.
 - **Docs: installing through the Marketplace.** Since Home Assistant 2026.11
   the HACS catalog is built in as the Marketplace (Settings → Marketplace);
   the README now describes that path alongside HACS for Home Assistant
