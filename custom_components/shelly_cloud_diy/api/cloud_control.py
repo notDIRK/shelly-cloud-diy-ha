@@ -7,6 +7,8 @@ Thin async wrapper around the documented Cloud Control API endpoints:
 - ``POST /device/relay/control``   — turn relay channels on/off/toggle
 - ``POST /device/light/control``   — turn / dim light channels
 - ``POST /device/relay/roller/control`` — cover / roller open/close/stop/to_pos
+- ``POST /v2/devices/api/set/cover``   — Gen2+ cover, per channel
+- ``POST /v2/devices/api/set/light``   — Gen2+ colour lights (mode, colour, white)
 - ``POST /v2/devices/api/get``     — v2 JSON endpoint for device metadata
   (settings, names); auth_key goes in the JSON body, NOT as Bearer header.
 
@@ -45,7 +47,7 @@ Rules this module keeps, each one user-visible:
    ``entry.data``. Diagnostics downloads get attached to public bug reports.
 
 Every site that transmits the key is marked ``# CREDENTIAL:`` below, so the
-three transmissions can be enumerated by reading, not by inference.
+four transmissions can be enumerated by reading, not by inference.
 """
 from __future__ import annotations
 
@@ -262,7 +264,7 @@ class ShellyCloudControl:
         back off properly.
         """
         url = f"{self._base_url}{path}"
-        # CREDENTIAL (sent 1/3): form field on every v1 endpoint. Destination is
+        # CREDENTIAL (sent 1/4): form field on every v1 endpoint. Destination is
         # ``self._base_url`` — i.e. the server URI the user entered, nothing
         # else. ``payload`` must never reach a log record. (docs/AUTH_KEY.md)
         payload = {"auth_key": self._auth_key}
@@ -602,7 +604,7 @@ class ShellyCloudControl:
             if offset:
                 # Space successive requests out under the 1 req/s limit.
                 await asyncio.sleep(_RATE_LIMIT_BACKOFF_S)
-            # CREDENTIAL (sent 2/3): JSON body field. The v2 API takes the key
+            # CREDENTIAL (sent 2/4): JSON body field. The v2 API takes the key
             # in the body, not as a Bearer header. Passed explicitly here
             # rather than injected by ``_post_json`` so that every transmission
             # stays greppable. (docs/AUTH_KEY.md)
@@ -707,6 +709,83 @@ class ShellyCloudControl:
         )
         return body.get("data", {})
 
+    async def light_set(
+        self,
+        device_id: str,
+        *,
+        channel: int = 0,
+        on: bool | None = None,
+        mode: str | None = None,
+        brightness: int | None = None,
+        temperature: int | None = None,
+        red: int | None = None,
+        green: int | None = None,
+        blue: int | None = None,
+        white: int | None = None,
+        gain: int | None = None,
+    ) -> dict[str, Any]:
+        """Control a light through the documented v2 ``set/light`` endpoint.
+
+        Used for the Gen2+ colour light components (``rgb`` / ``rgbw`` /
+        ``cct`` / ``rgbcct``), whose colour and colour temperature the
+        deprecated v1 ``/device/light/control`` cannot switch between: v2 is
+        the only documented call with a ``mode``. Parameters and ranges as in
+        the Cloud Control API v2 docs (Communication v2.0-beta, "Light"):
+        ``mode`` is ``color`` or ``white``; ``brightness`` (0..100) and
+        ``temperature`` (2700..7000 K) belong to white mode; ``red`` /
+        ``green`` / ``blue`` / ``white`` (0..255) and ``gain`` (0..100) to
+        colour mode. Only the parameters that are not ``None`` are sent.
+
+        The docs do not say how the cloud maps these onto a Gen3 bulb's
+        ``rgbcct`` component; that mapping is what #66 has to confirm.
+        """
+        if mode is not None and mode not in ("color", "white"):
+            raise ValueError(f"Invalid light mode: {mode!r}")
+        for name, value, high in (
+            ("brightness", brightness, 100),
+            ("gain", gain, 100),
+            ("red", red, 255),
+            ("green", green, 255),
+            ("blue", blue, 255),
+            ("white", white, 255),
+        ):
+            if value is not None and not 0 <= value <= high:
+                raise ValueError(f"{name} must be 0..{high}")
+        if temperature is not None and not 2700 <= temperature <= 7000:
+            raise ValueError("temperature must be 2700..7000")
+
+        command: dict[str, Any] = {
+            key: value
+            for key, value in (
+                ("on", on),
+                ("mode", mode),
+                ("brightness", brightness),
+                ("temperature", temperature),
+                ("red", red),
+                ("green", green),
+                ("blue", blue),
+                ("white", white),
+                ("gain", gain),
+            )
+            if value is not None
+        }
+        if not command:
+            # The docs make ``on`` required when nothing else is given; an
+            # empty command is a caller bug, not something to send.
+            raise ValueError("light_set needs at least one parameter")
+
+        # CREDENTIAL (sent 3/4): query parameter, because that is where the
+        # v2 docs place it for every control endpoint. Same wart, same
+        # mitigations and same residual as the cover command below; see
+        # docs/AUTH_KEY.md. A refusal is reported by _post_json without the
+        # URL, so the key does not reach a log line through an error either.
+        data = await self._post_json(
+            "/v2/devices/api/set/light",
+            {"id": device_id, "channel": channel, **command},
+            params={"auth_key": self._auth_key},
+        )
+        return data if isinstance(data, dict) else {}
+
     async def roller_control(
         self,
         device_id: str,
@@ -736,7 +815,7 @@ class ShellyCloudControl:
             # v2 cover endpoint: a single ``position`` field carries either the
             # direction string or the numeric target position.
             #
-            # CREDENTIAL (sent 3/3) — and the one wart, documented as such in
+            # CREDENTIAL (sent 4/4) — and the wart it shares with ``light_set``, documented in
             # docs/AUTH_KEY.md: the key rides in the QUERY STRING here, not the
             # body. The recipient is Shelly, who issued it, and the connection
             # is HTTPS, so this is not disclosure to a third party — but URLs

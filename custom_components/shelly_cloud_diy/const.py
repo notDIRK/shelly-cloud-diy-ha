@@ -247,10 +247,16 @@ PLATFORMS: list[Platform] = [
 # ``presence``, ``presencezone:<id>``, ``illuminance:<id>`` and the system
 # blocks — none of which this list knew, so the device got zero entities,
 # not even its Wi-Fi signal.
+#
+# ``rgb`` / ``rgbw`` / ``cct`` / ``rgbcct`` are the Gen2+ colour light
+# components (#66, Multicolor Bulb Gen3 = ``rgbcct:0``). The ``wifi`` marker
+# below already routes such a device correctly; they are listed so the
+# structural rule does not depend on that block being in the snapshot.
 _GEN2_PATTERN = re.compile(
     r"(switch|light|cover|input|temperature|humidity|flood|smoke|blutrv"
     r"|devicepower|voltmeter|em1data|em1|emdata|em|pm1"
     r"|presencezone|illuminance"
+    r"|rgbcct|rgbw|rgb|cct"
     r"|boolean|number|enum|text|button):\d+"
 )
 
@@ -273,6 +279,20 @@ _GEN1_STATUS_KEYS = frozenset(
     {"wifi_sta", "relays", "meters", "emeters", "lights", "rollers", "inputs",
      "thermostats"}
 )
+
+# Gen2+ colour light components (#66), one per light output, as documented
+# in the Gen2+ API under Components: RGB, RGBW, CCT and RGBCCT. Group 1 is the
+# component kind, group 2 its id. Plain ``light:<id>`` is deliberately not in
+# here: it keeps its own pre-existing entity and command path.
+COLOR_LIGHT_KEY_RE = re.compile(r"^(rgb|rgbw|cct|rgbcct):(\d+)$")
+
+# Colour temperature range of the white channel, in Kelvin. Both Gen3 bulbs
+# document 2700–6500 K (Shelly RGBCCT Bulb Gen3 / Duo Bulb Gen3 device pages;
+# RGBCCT HTTP ``temp`` "Default range for RGBCCTBulbG3: [2700, 6500]"), and
+# the native integration uses the same pair (``KELVIN_MIN_VALUE_WHITE`` /
+# ``KELVIN_MAX_VALUE``) when a CCT config carries no ``ct_range``.
+COLOR_LIGHT_MIN_KELVIN = 2700
+COLOR_LIGHT_MAX_KELVIN = 6500
 
 # Shelly BLU TRV, carried by a BLU Gateway Gen3 as ``blutrv:<id>`` in the
 # same 200+ range the virtual components use. Shared by the coordinator (the

@@ -11,6 +11,21 @@ which has no release pages.
 
 ## v0.18.5 — unreleased
 
+- **New: Shelly Multicolor Bulb Gen3 and the other Gen2+ colour lights.** A
+  device's `rgbcct`, `rgb`, `rgbw` and `cct` light components now become a
+  light entity: on/off, brightness, colour, and — on the Multicolor Bulb
+  Gen3 — colour temperature (2700–6500 K), switching between colour and
+  white as you pick one or the other. Power and energy sensors come along
+  where the device reports them. State is read as Shelly documents these
+  components and mapped as the built-in Shelly integration does. Commands go
+  through Shelly's documented v2 light endpoint, so they work **without**
+  turning on cloud control. That endpoint's handling of a Gen3 bulb is not
+  documented in detail and has not been tried on a real bulb yet: if a
+  command is refused you now get Shelly's answer as an error instead of
+  nothing happening silently, and the light shows what the bulb actually
+  did at the next poll rather than assuming the command worked. Existing
+  lights (Gen1 RGBW2 / Bulb, Gen2+ `light` channels) are unchanged.
+  Reported by @matteodamico in #66.
 - **Security fix: a refused cover command no longer writes your cloud key
   into the Home Assistant log.** The Gen2+ cover command carries the key in
   the address, as Shelly documents it, and when Shelly answered with an error

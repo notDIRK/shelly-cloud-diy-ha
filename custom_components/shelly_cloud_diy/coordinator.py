@@ -2304,6 +2304,35 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         )
         return {"data": data}
 
+    async def async_set_light(
+        self, device_id: str, channel: int, command: dict[str, Any]
+    ) -> None:
+        """Send a v2 ``set/light`` command to a Gen2+ colour light. (#66)
+
+        Unlike :meth:`send_command`, which logs and returns ``None``, every
+        failure here raises :class:`HomeAssistantError`. This path has not
+        been seen to work on a real Gen3 bulb yet; a refusal that only went
+        to the log would look exactly like a bulb that ignored the command,
+        and the user who has to confirm it needs to see Shelly's answer.
+
+        No optimistic state is written by the caller either: the delayed
+        refresh below asks the poll what the bulb actually did.
+        """
+        try:
+            await self._api.light_set(device_id, channel=channel, **command)
+        except ValueError as err:
+            raise HomeAssistantError(f"Invalid light command: {err}") from err
+        except ShellyCloudError as err:
+            raise HomeAssistantError(
+                f"Shelly Cloud did not accept the light command for "
+                f"{device_id}: {err}"
+            ) from err
+
+        async def _delayed_refresh(_now: Any) -> None:
+            await self.async_request_refresh()
+
+        async_call_later(self.hass, POST_COMMAND_REFRESH_DELAY, _delayed_refresh)
+
     @staticmethod
     def _normalise_turn(action: Any) -> str | None:
         """Coerce various platform-supplied action shapes to a turn string."""
