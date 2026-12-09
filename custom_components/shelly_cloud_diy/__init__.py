@@ -45,7 +45,11 @@ from .const import (
     SIGNAL_DEVICE_REMOVED,
 )
 from .coordinator import ShellyCloudCoordinator
-from .repair_issues import async_clear_entry_issues
+from .repair_issues import (
+    async_clear_entry_issues,
+    async_manage_token_server_issue,
+    async_reconcile_reported_server,
+)
 from .services.fleet_map import async_handle_fleet_map
 from .services.historical import HistoricalDataService
 from .services.orphans import async_handle_detect_orphans
@@ -81,6 +85,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "Shelly Cloud DIY: connected to %s, %d device(s) visible",
         server_uri,
         len(coordinator.devices),
+    )
+
+    # After the first poll, so the device count is known: retire the
+    # "Shelly reports your account on …" card if a Reconfigure followed it,
+    # if cloud control is off (no token will ever clear it), or if a
+    # hand-off is pending. Never raises a card — see the function.
+    async_reconcile_reported_server(
+        hass, entry, cloud_control=coordinator.cloud_control
     )
 
     # Purge ghost entity records left over from previously-deleted devices
@@ -276,6 +288,9 @@ async def _async_setup_cloud_control(
             # A refresh still in flight on the closing connection must not
             # put it back.
             return
+        # Every refresh, whether or not it is written: the token may name a
+        # different server than the entry uses (#71). Reports, never acts.
+        async_manage_token_server_issue(hass, entry, new_token.access_token)
         if stored.refresh_token == new_token.refresh_token:
             return
         hass.config_entries.async_update_entry(

@@ -9,6 +9,39 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.6 — 2026-12-09
+
+- **New: the server-move card now also comes from cloud control, at once.**
+  Follow-up to #71. If cloud control is switched on, every token Shelly
+  issues for it names the server your account lives on. If that server
+  differs from the one the entry is configured for, the existing "account
+  moved" repair card appears right away, without the hour-long wait, names
+  both servers and points to ⋮ → Reconfigure. It is the same card, not a
+  second one. Nothing is changed automatically.
+- The card goes away once the entry uses the server Shelly names, once a
+  later token names the configured server again, or once cloud control is
+  switched off. If most devices are still missing then, it turns into the
+  missing-devices text instead. An Ignore survives all of this, and a
+  restart. Without cloud control nothing changes.
+- Not yet confirmed on a real server move: whether Shelly's token names the
+  new server after a move is unknown, so the hour-long check of the device
+  count stays in place. Its card no longer claims "for more than an hour",
+  because it can now also take over from the token text sooner.
+- **Docs:** `docs/AUTH_KEY.md` now says which token claims are read, and
+  that the token refresh and the cloud-control connection go to the
+  configured server.
+- **Fixed: a command refused because of the cloud key now asks for a new
+  one.** When Shelly refused a cover command (and, in the same way, a switch
+  or Gen1 light command) on authentication grounds, the integration reported
+  it as a dead key but never actually opened the "enter a new key" dialog —
+  Home Assistant only does that for a failed poll, not for a failed button
+  press. Now every command follows the rule the poll has used since #50: if
+  Shelly names the cloud key as invalid, the reauthentication dialog opens
+  (once, however many commands fail) and the command shows an error; if
+  Shelly refuses without saying why, the command shows an error and nothing
+  else happens. The error text never contains the key. Colour lights already
+  opened the dialog and now share the same code. Found in review.
+
 ## v0.18.5 — 2026-12-09
 
 ### ⚠ Security: your cloud key could end up in the Home Assistant log

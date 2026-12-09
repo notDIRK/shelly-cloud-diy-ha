@@ -557,7 +557,9 @@ def test_only_a_refusal_naming_the_key_asks_for_a_new_one(monkeypatch, confirmed
     coordinator._entry = SimpleNamespace(async_start_reauth=lambda hass: reauth.append(hass))
     with pytest.raises(HomeAssistantError) as excinfo:
         asyncio.run(coordinator.async_set_light(BULB, 0, {"on": True}))
-    assert isinstance(excinfo.value, ConfigEntryAuthFailed) is confirmed
+    # A plain error either way: ConfigEntryAuthFailed from a service call
+    # opens no reauth dialog, so the flow is started explicitly instead.
+    assert not isinstance(excinfo.value, ConfigEntryAuthFailed)
     assert len(reauth) == (1 if confirmed else 0)
     assert scheduled == []
 

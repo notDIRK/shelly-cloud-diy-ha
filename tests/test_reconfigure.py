@@ -245,13 +245,21 @@ def test_cloud_control_reauth_stores_the_token_and_schedules_a_reload(
     entry = _Entry("e1", OLD_SERVER, KEY)
     flow, _seen, reloads = _flow(monkeypatch, entry)
     flow.hass.config_entries.async_get_entry = lambda entry_id: entry
-    new_token = {"stub": "FAKE-renewed-stub"}
+    new_token = SimpleNamespace(access_token="FAKE-renewed-stub")
+    checked: list[tuple[str, str]] = []
 
     async def _sign_in(hass, server_uri, user_input):
         return new_token, {}
 
     monkeypatch.setattr(config_flow, "_async_sign_in", _sign_in)
     monkeypatch.setattr(config_flow, "token_to_storage", lambda token: token)
+    # The server check runs on the new sign-in (#71 follow-up); its own
+    # behaviour is pinned in test_token_server_check.py.
+    monkeypatch.setattr(
+        config_flow,
+        "async_manage_token_server_issue",
+        lambda hass, e, access: checked.append((e.entry_id, access)),
+    )
 
     result = asyncio.run(
         flow.async_step_reauth_cloud_control({"email": "x", "password": "y"})
@@ -263,6 +271,7 @@ def test_cloud_control_reauth_stores_the_token_and_schedules_a_reload(
     assert entry.data["auth_key"] == KEY, "the poll credential is untouched"
     assert entry.unique_id == config_flow._entry_unique_id(OLD_SERVER, KEY)
     assert reloads == ["e1"]
+    assert checked == [("e1", "FAKE-renewed-stub")]
 
 
 # ── Server URIs are compared the way the client reads them ───────────
