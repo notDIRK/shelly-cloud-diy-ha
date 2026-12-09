@@ -9,6 +9,18 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.5 — unreleased
+
+- **Security fix: a refused cover command no longer writes your cloud key
+  into the Home Assistant log.** The Gen2+ cover command carries the key in
+  the address, as Shelly documents it, and when Shelly answered with an error
+  the full address — key included — ended up in the error message that is
+  logged. The message now names only the endpoint, the HTTP status and
+  Shelly's own (key-free) answer. If you operate a Gen2+ cover through this
+  integration and have seen "Command roller … failed" in your log, consider
+  changing your Shelly password, which issues a new key, and searching your
+  log for the old one before sharing it. Found while adding #66.
+
 ## v0.18.4 — 2026-12-08
 
 - **New: Shelly Presence Gen4 (S4SN-0U61X).** Each presence zone gets an

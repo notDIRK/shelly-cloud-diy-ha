@@ -387,13 +387,29 @@ class ShellyCloudControl:
                         raise ShellyCloudRateLimitError(
                             "Rate limit exceeded (1 req/s)"
                         )
-                    response.raise_for_status()
+                    if response.status >= 400:
+                        # Not ``raise_for_status()``: its error embeds the full
+                        # request URL, and the v2 command endpoints carry the
+                        # key in the query string — so the old path put the
+                        # auth_key into every log line and exception message of
+                        # a refused cover command. Path, status and a key-free
+                        # excerpt of Shelly's own answer are what a report needs.
+                        body_text = await response.text()
+                        raise ShellyCloudTransportError(
+                            f"Shelly Cloud answered HTTP {response.status} on "
+                            f"{path}: {self._refusal_detail(body_text)}"
+                        )
                     data = await response.json(content_type=None)
                     break
             except asyncio.TimeoutError as err:
                 raise ShellyCloudTransportError(f"Timeout calling {path}") from err
             except aiohttp.ClientError as err:
-                raise ShellyCloudTransportError(f"HTTP error calling {path}: {err}") from err
+                # NEVER interpolate ``err`` here, for the same reason as in
+                # api/oauth.py: a ClientResponseError's text includes the
+                # request URL, which on this path can hold the auth_key.
+                raise ShellyCloudTransportError(
+                    f"HTTP error calling {path} ({type(err).__name__})"
+                ) from err
 
         return data
 
