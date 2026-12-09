@@ -589,3 +589,67 @@ async def test_relay_fault_card_survives_a_second_failing_actuator(
     issue = reg.async_get_issue(DOMAIN, iid)
     assert issue.dismissed_version == dismissed, "the Ignore was destroyed"
     assert issue.translation_placeholders["count"] == "2"
+
+
+# ── #71 follow-up: the token-reported variant of the account_moved card ──
+
+
+def _jwt_with_server(server: str) -> str:
+    import base64
+    import json
+
+    def seg(obj) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    return f"{seg({'alg': 'HS256'})}.{seg({'exp': 1, 'user_api_url': server})}.c2ln"
+
+
+async def test_ignore_survives_the_swap_between_the_two_account_moved_texts(
+    hass: HomeAssistant,
+) -> None:
+    """Count card ignored, then a token names another server: one card, still ignored.
+
+    ``test_token_server_check.py`` relies on a fake registry that keeps
+    ``dismissed_version`` when an upsert changes the translation key. This
+    proves the real registry does.
+    """
+    from custom_components.shelly_cloud_diy.repair_issues import (
+        ISSUE_ACCOUNT_MOVED,
+        TRANSLATION_ACCOUNT_MOVED_REPORTED,
+        async_manage_account_moved_issue,
+        async_manage_token_server_issue,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Shelly Cloud", entry_id="entry_one",
+        data={"server_uri": "shelly-50-eu.shelly.cloud"},
+    )
+    iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
+    reg = ir.async_get(hass)
+
+    async_manage_account_moved_issue(
+        hass, entry, active=True, missing_count=3, known_count=4,
+        server_uri="shelly-50-eu.shelly.cloud",
+    )
+    ir.async_ignore_issue(hass, DOMAIN, iid, True)
+    async_manage_token_server_issue(
+        hass, entry, _jwt_with_server("https://shelly-323-eu.shelly.cloud")
+    )
+    await hass.async_block_till_done()
+
+    issue = reg.async_get_issue(DOMAIN, iid)
+    assert issue.translation_key == TRANSLATION_ACCOUNT_MOVED_REPORTED
+    assert issue.dismissed_version == HA_VERSION
+    assert issue.translation_placeholders["reported_server"] == "shelly-323-eu.shelly.cloud"
+
+    # A healthy poll leaves the reported card alone …
+    async_manage_account_moved_issue(
+        hass, entry, active=False, missing_count=0, known_count=4,
+        server_uri="",
+    )
+    assert reg.async_get_issue(DOMAIN, iid) is not None
+    # … a token naming the configured server clears it.
+    async_manage_token_server_issue(
+        hass, entry, _jwt_with_server("https://shelly-50-eu.shelly.cloud/")
+    )
+    assert reg.async_get_issue(DOMAIN, iid) is None

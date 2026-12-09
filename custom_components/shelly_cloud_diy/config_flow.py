@@ -93,6 +93,7 @@ from .const import (
     RELAY_FAULT_DETECTION_DEFAULT,
 )
 from .entities.descriptions import get_model_name
+from .repair_issues import async_manage_token_server_issue
 from .utils import validate_gateway_url
 from .utils.token_store import token_to_storage
 
@@ -645,6 +646,12 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass, entry.data[CONF_SERVER_URI], user_input
             )
             if token is not None:
+                # The sign-in exchanged its code at the server Shelly names
+                # for the account, so its token is the most direct word on
+                # where the account lives (#71). Reports, never acts.
+                async_manage_token_server_issue(
+                    self.hass, entry, token.access_token
+                )
                 return self._update_reload_abort(
                     entry,
                     data={**entry.data, CONF_OAUTH_TOKEN: token_to_storage(token)},
@@ -1113,6 +1120,11 @@ class ShellyCloudDiyOptionsFlow(OptionsFlow):
         if options.get(CONF_CLOUD_CONTROL):
             if self._pending_token is not None:
                 data[CONF_OAUTH_TOKEN] = token_to_storage(self._pending_token)
+                # Checked only here, where the sign-in is kept: a flow the
+                # user abandons must leave nothing behind, not even a card.
+                async_manage_token_server_issue(
+                    self.hass, self.config_entry, self._pending_token.access_token
+                )
         elif data.pop(CONF_OAUTH_TOKEN, None) is not None:
             _LOGGER.info(
                 "Cloud control switched off; the stored Shelly sign-in was deleted"

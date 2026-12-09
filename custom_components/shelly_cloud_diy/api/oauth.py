@@ -230,6 +230,19 @@ def _server_uri_from_code(code: str) -> str | None:
         return None
 
 
+def server_uri_from_access_token(access_token: str) -> str | None:
+    """Return the ``user_api_url`` claim of an access token, or ``None``.
+
+    Measured on a live account (2026-12-08): a refreshed access token is a JWT
+    carrying ``user_api_url`` next to ``exp``. Read for one purpose only — to
+    notice that Shelly names a different server than the entry is configured
+    for (#71) — and never for an authorisation or routing decision. A missing
+    claim or a token that is not a JWT yields ``None``, which callers treat as
+    "nothing to say". Only the claim leaves this function, never the token.
+    """
+    return _server_uri_from_code(access_token)
+
+
 async def _post_form(
     session: ClientSession,
     url: str,

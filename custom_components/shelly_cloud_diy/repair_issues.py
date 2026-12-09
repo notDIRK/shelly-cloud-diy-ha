@@ -20,8 +20,9 @@ All six issues are informational and non-persistent. None of them can
 be resolved by an in-process button press — a sustained rate limit, a
 device that vanished from the Shelly account, an unreachable local
 gateway, a welded relay contact, a device running hot or short of
-memory and an account Shelly moved to another cloud server are all
-resolved outside Home Assistant (the last one through the Reconfigure
+memory and an account Shelly moved to another cloud server (noticed
+either from the poll or from a cloud-control token naming another
+server; one card with two texts) are all resolved outside Home Assistant (the last one through the Reconfigure
 dialog, which is its own flow and not a repair) — so a confirm-only Fix
 button would lie to the user and the card would simply reappear on the
 next poll. Every condition is re-derived from live polling (or the next
@@ -33,13 +34,17 @@ otherwise clobber the first account's card.
 """
 from __future__ import annotations
 
+import logging
 import math
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN, ORPHAN_FLOOR_ABS, ORPHAN_FLOOR_FRAC
+from .api.cloud_control import ShellyCloudControl
+from .api.oauth import server_uri_from_access_token
+from .const import CONF_SERVER_URI, DOMAIN, ORPHAN_FLOOR_ABS, ORPHAN_FLOOR_FRAC
 from .device_health import summarise_findings
 
 if TYPE_CHECKING:
@@ -47,6 +52,8 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .device_health import HealthFinding
+
+_LOGGER = logging.getLogger(__name__)
 
 
 # Both gates must hold. At the 5 s default poll interval the TIME gate is the
@@ -141,6 +148,16 @@ ISSUE_HISTORY_IMPORT_FAILED = "history_import_failed"
 ISSUE_RELAY_FAULT = "relay_fault"
 ISSUE_DEVICE_HEALTH = "device_health"
 ISSUE_ACCOUNT_MOVED = "account_moved"
+
+# Not an issue id of its own: the second translation key of the
+# ``account_moved`` card, used when a cloud-control access token names a
+# different server than the entry is configured for. One cause, one card —
+# see async_manage_token_server_issue.
+TRANSLATION_ACCOUNT_MOVED_REPORTED = "account_moved_reported"
+
+# Longest host name DNS allows. A claim longer than that is not a server
+# address, and it is remote text on its way into a repair card.
+_MAX_HOST_LEN = 253
 
 
 # ── Pure verdict helpers (no hass — unit-testable) ────────────────────
@@ -277,6 +294,43 @@ def account_moved_verdict(
         and streak_started is not None
         and (now - streak_started) >= ACCOUNT_MOVED_MIN_SECONDS
     )
+
+
+def server_host(uri: str | None) -> str | None:
+    """Reduce a server URI to the host it names, or ``None`` if it names none.
+
+    Normalised the way the poll client builds its base URL
+    (``ShellyCloudControl._normalise_base_url``: bare host or ``https://``
+    URL, trailing slash dropped), then reduced to the lower-cased host, so
+    ``shelly-50-eu.shelly.cloud`` and ``https://shelly-50-eu.shelly.cloud/``
+    compare equal.
+    """
+    if not isinstance(uri, str):
+        return None
+    try:
+        base = ShellyCloudControl._normalise_base_url(uri)  # noqa: SLF001
+        host = urlsplit(base).hostname
+    except ValueError:
+        return None
+    if not host or len(host) > _MAX_HOST_LEN:
+        return None
+    return host
+
+
+def token_server_mismatch(
+    reported_uri: str | None, configured_uri: str | None
+) -> bool | None:
+    """Compare the server a token names with the configured one.
+
+    ``True``: they name different hosts. ``False``: the same host. ``None``:
+    one of the two is missing or unreadable — nothing can be said, and
+    nothing is done.
+    """
+    reported = server_host(reported_uri)
+    configured = server_host(configured_uri)
+    if reported is None or configured is None:
+        return None
+    return reported != configured
 
 
 def history_import_verdict(
@@ -512,8 +566,16 @@ def async_manage_account_moved_issue(
 
     Upserts while raised, so a changing count updates the card in place and
     keeps the user's "Ignore". Never add a delete-then-create here.
+
+    The card has a second, stronger source: a cloud-control token naming a
+    different server (async_manage_token_server_issue). While the card shows
+    THAT variant, this device-count path leaves it alone in both directions:
+    it neither overwrites the named server with a count nor deletes the card
+    because the devices happen to be reported. Only a later token clears it.
     """
     iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
+    if _shows_reported_server(hass, iid):
+        return
     if active:
         ir.async_create_issue(
             hass,
@@ -531,7 +593,106 @@ def async_manage_account_moved_issue(
             },
         )
     else:
-        # A no-op when the id was never raised, so no existence probe.
+        # Only a raised card is deleted. After a restart Home Assistant
+        # restores this non-persistent issue INACTIVE, without its
+        # translation key, keeping only the user's "Ignore" — and this path
+        # cannot tell whose card it was. Deleting it on the first healthy
+        # poll would throw away an Ignore of the token-reported variant, and
+        # the next token refresh would raise that card un-ignored. If the
+        # token signal is ever wrong in a way not yet measured, that Ignore
+        # is the user's only way out, so it must stick.
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, iid)
+        if issue is not None and issue.active:
+            ir.async_delete_issue(hass, DOMAIN, iid)
+
+
+def _shows_reported_server(hass: HomeAssistant, iid: str) -> bool:
+    """True if the card is raised and shows the token-reported variant.
+
+    Read from the issue registry, like every existence check here. A card
+    restored inactive after a restart carries no translation key and counts
+    as not shown.
+    """
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, iid)
+    return (
+        issue is not None
+        and issue.active
+        and issue.translation_key == TRANSLATION_ACCOUNT_MOVED_REPORTED
+    )
+
+
+@callback
+def async_manage_token_server_issue(
+    hass: HomeAssistant, entry: ConfigEntry, access_token: str
+) -> None:
+    """Compare a newly obtained access token's server with the entry's.
+
+    Called with every access token the integration obtains — the sign-in in
+    the config flow and every refresh. The token's ``user_api_url`` claim is
+    the account's server as Shelly sees it. If its host differs from the
+    configured ``server_uri``, the ``account_moved`` card is raised at once,
+    in its "Shelly reports your account on …" variant: the signal is direct,
+    so the hour the device-count path waits for does not apply.
+
+    **One card per cause.** A server move is one cause, whichever signal saw
+    it first, so this shares the ``account_moved`` issue id with the
+    device-count path and only swaps the translation key. The registry keeps
+    "Ignore" across that swap, because both are upserts of the same id.
+
+    Never touches the entry's configuration and never blocks the token: it
+    only reports. A missing or unreadable claim does nothing at all. A token
+    naming the configured host clears the card only if the card shows this
+    variant; a count-based card belongs to the poll.
+    """
+    configured = entry.data.get(CONF_SERVER_URI)
+    reported_uri = server_uri_from_access_token(access_token)
+    mismatch = token_server_mismatch(reported_uri, configured)
+    if mismatch is None:
+        return
+    iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
+    reported = server_host(reported_uri)
+    if mismatch:
+        _LOGGER.debug(
+            "Shelly access token names server %s, entry is configured for %s",
+            reported,
+            server_host(configured),
+        )
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            iid,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=TRANSLATION_ACCOUNT_MOVED_REPORTED,
+            translation_placeholders={
+                "entry_title": entry.title,
+                "reported_server": str(reported),
+                "server_uri": str(server_host(configured)),
+            },
+        )
+    elif _shows_reported_server(hass, iid):
+        ir.async_delete_issue(hass, DOMAIN, iid)
+
+
+@callback
+def async_reconcile_reported_server(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """Clear the reported-server card once the entry points at that server.
+
+    Run at entry setup, so a Reconfigure that followed the card's advice
+    clears it on the reload it triggers, not only at the next token refresh
+    (up to twelve hours later). Compares against the server the card itself
+    names — no token is read here, because the stored access token can be
+    older than the one that raised the card.
+    """
+    iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
+    if not _shows_reported_server(hass, iid):
+        return
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, iid)
+    reported = (issue.translation_placeholders or {}).get("reported_server")
+    if token_server_mismatch(reported, entry.data.get(CONF_SERVER_URI)) is False:
         ir.async_delete_issue(hass, DOMAIN, iid)
 
 
