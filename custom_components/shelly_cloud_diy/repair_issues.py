@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -160,9 +161,10 @@ TRANSLATION_ACCOUNT_MOVED_REPORTED = "account_moved_reported"
 # delete it. Stored on the issue, so it survives a reload with the card.
 _COUNT_DECIDES = "count_decides"
 
-# Longest host name DNS allows. A claim longer than that is not a server
-# address, and it is remote text on its way into a repair card.
-_MAX_HOST_LEN = 253
+# What a host name may consist of, at most as long as DNS allows. A claim
+# that does not fit is not a server address — and it is remote text on its
+# way into a repair card — so it is treated like a missing claim.
+_HOST_RE = re.compile(r"^[a-z0-9.-]{1,253}$")
 
 
 # ── Pure verdict helpers (no hass — unit-testable) ────────────────────
@@ -317,7 +319,7 @@ def server_host(uri: str | None) -> str | None:
         host = urlsplit(base).hostname
     except ValueError:
         return None
-    if not host or len(host) > _MAX_HOST_LEN:
+    if not host or not _HOST_RE.match(host):
         return None
     return host
 
@@ -631,35 +633,66 @@ def _reported_card(hass: HomeAssistant, iid: str) -> ir.IssueEntry | None:
     return None
 
 
-def _count_condition(hass: HomeAssistant, entry: ConfigEntry) -> bool | None:
-    """The device-count condition of this entry's last poll, or ``None``.
+def _count_state(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> tuple[bool, tuple[int, int] | None]:
+    """``(known, counts)`` of the device-count condition at the last poll.
 
-    ``None`` when no loaded coordinator can say — the entry is not set up,
-    or this is not a coordinator at all.
+    ``known`` is False when no loaded coordinator can say — the entry is not
+    set up. ``counts`` is ``(missing, known_devices)`` while the condition
+    holds, matured or not, else ``None``.
     """
     data = getattr(hass, "data", None)
     if not isinstance(data, dict):
-        return None
+        return False, None
     coordinator = data.get(DOMAIN, {}).get(entry.entry_id)
-    value = getattr(coordinator, "account_moved_condition", None)
-    return value if isinstance(value, bool) else None
+    if not hasattr(coordinator, "account_moved_counts"):
+        return False, None
+    counts = coordinator.account_moved_counts
+    if counts is None:
+        return True, None
+    missing, known = counts
+    return True, (int(missing), int(known))
 
 
 @callback
 def _retire_reported_card(
-    hass: HomeAssistant, entry: ConfigEntry, issue
+    hass: HomeAssistant, entry: ConfigEntry, issue: ir.IssueEntry
 ) -> None:
-    """The reported server no longer differs: delete or hand to the count.
+    """The reported server no longer applies: delete, re-text or hand over.
 
     Deleting while the device count still holds would let the count check
-    raise the card again, as a NEW issue — without the user's Ignore. So the
-    card is deleted only when the count condition is known not to hold.
-    Otherwise it is marked for the count check, which on its next verdict
-    either upserts its own text (Ignore kept) or deletes it.
+    raise the card again, as a NEW issue — without the user's Ignore. So:
+
+    * count known not to hold: delete;
+    * count holds (matured or not): upsert the count text now (Ignore kept),
+      so the card never keeps a stale "Shelly reports …" text;
+    * count unknown (entry not set up): mark the card ``count_decides``; the
+      next setup re-runs this through async_reconcile_reported_server, and
+      the count check's own verdicts honour the mark too.
     """
     iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
-    if _count_condition(hass, entry) is False:
+    known, counts = _count_state(hass, entry)
+    if known and counts is None:
         ir.async_delete_issue(hass, DOMAIN, iid)
+        return
+    if known:
+        missing, known_devices = counts
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            iid,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_ACCOUNT_MOVED,
+            translation_placeholders={
+                "entry_title": entry.title,
+                "missing": str(missing),
+                "known": str(known_devices),
+                "server_uri": str(entry.data.get(CONF_SERVER_URI, "")),
+            },
+        )
         return
     if (issue.data or {}).get(_COUNT_DECIDES):
         return
@@ -733,22 +766,35 @@ def async_manage_token_server_issue(
 
 @callback
 def async_reconcile_reported_server(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: ConfigEntry, *, cloud_control: bool
 ) -> None:
-    """Clear the reported-server card once the entry points at that server.
+    """Retire the reported-server card at setup when it no longer applies.
 
-    Run at entry setup, so a Reconfigure that followed the card's advice
-    clears it on the reload it triggers, not only at the next token refresh
-    (up to twelve hours later). Compares against the server the card itself
-    names — no token is read here, because the stored access token can be
-    older than the one that raised the card.
+    Run after the first poll, so the device count is known. Three cases:
+
+    * the entry now points at the server the card names — a Reconfigure that
+      followed the advice clears it on the reload it triggers, not at the
+      next token refresh (up to twelve hours later);
+    * cloud control is off — no token will ever confirm or clear the card,
+      so it must not stay up forever;
+    * a hand-off made while the entry was not set up (``count_decides``) —
+      now the count can decide.
+
+    Compares against the server the card itself names — no token is read
+    here, because the stored access token can be older than the one that
+    raised the card. Never raises a card.
     """
     iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
     issue = _reported_card(hass, iid)
     if issue is None:
         return
     reported = (issue.translation_placeholders or {}).get("reported_server")
-    if token_server_mismatch(reported, entry.data.get(CONF_SERVER_URI)) is False:
+    if (
+        not cloud_control
+        or (issue.data or {}).get(_COUNT_DECIDES)
+        or token_server_mismatch(reported, entry.data.get(CONF_SERVER_URI))
+        is False
+    ):
         _retire_reported_card(hass, entry, issue)
 
 

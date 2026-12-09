@@ -604,6 +604,7 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._moved_streak = 0
         self._moved_since: float | None = None
         self._moved_reported = False
+        self._moved_counts: tuple[int, int] | None = None
         # Relay-fault bookkeeping, keyed per (device_id, channel) because a
         # 2PM can have one welded contact and one healthy one. Streaks count
         # consecutive polls where the channel reported "open, but drawing
@@ -1433,15 +1434,16 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return None
 
     @property
-    def account_moved_condition(self) -> bool:
-        """Whether the last successful poll was missing most known devices.
+    def account_moved_counts(self) -> tuple[int, int] | None:
+        """``(missing, known)`` of the last poll while the condition holds.
 
-        The count condition of the server-move card, matured or not. Read
-        by the token-server check (repair_issues) so a token naming the
-        configured server does not delete a card the count would raise
-        again, un-ignored.
+        ``None`` when it does not hold, matured or not. Read by the
+        token-server check (repair_issues): when a token stops naming another
+        server, the card must neither be deleted while the count would raise
+        it again (un-ignored) nor keep a stale server text — it gets the
+        count text at once.
         """
-        return self._moved_streak > 0
+        return getattr(self, "_moved_counts", None)
 
     def _registered_shelly_ids(self) -> set[str]:
         """Shelly ids of the enabled HA devices this entry owns.
@@ -1480,6 +1482,7 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         now = time.monotonic()
 
         condition = is_account_moved_absence(missing, known)
+        self._moved_counts = (len(missing), len(known)) if condition else None
         if condition:
             if self._moved_since is None:
                 self._moved_since = now

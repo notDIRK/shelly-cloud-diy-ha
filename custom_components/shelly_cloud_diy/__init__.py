@@ -87,10 +87,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         len(coordinator.devices),
     )
 
-    # A Reconfigure that followed the "Shelly reports your account on …"
-    # card reloads the entry; clear the card now rather than at the next
-    # token refresh. Clears only, never raises — see the function.
-    async_reconcile_reported_server(hass, entry)
+    # After the first poll, so the device count is known: retire the
+    # "Shelly reports your account on …" card if a Reconfigure followed it,
+    # if cloud control is off (no token will ever clear it), or if a
+    # hand-off is pending. Never raises a card — see the function.
+    async_reconcile_reported_server(
+        hass, entry, cloud_control=coordinator.cloud_control
+    )
 
     # Purge ghost entity records left over from previously-deleted devices
     # so a later re-add produces fresh entity IDs (carried over from the

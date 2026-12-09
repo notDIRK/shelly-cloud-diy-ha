@@ -12,18 +12,21 @@ which has no release pages.
 ## v0.18.6 — unreleased
 
 - **New: the server-move card now also comes from cloud control, at once.**
-  Follow-up to #71. If cloud control is switched on, every sign-in token
-  Shelly issues names the server your account lives on. If that server
+  Follow-up to #71. If cloud control is switched on, every token Shelly
+  issues for it names the server your account lives on. If that server
   differs from the one the entry is configured for, the existing "account
   moved" repair card appears right away, without the hour-long wait, names
   both servers and points to ⋮ → Reconfigure. It is the same card, not a
-  second one, and an Ignore carries over. Nothing is changed automatically.
-  The card clears once the entry uses the server Shelly names, or a later
-  token names the configured server again — unless most devices are still
-  missing, in which case it turns back into the device-count text. An
-  Ignore survives all of this, and a restart. Without cloud control nothing changes. Not yet confirmed on a real server move: whether Shelly's token
-  names the new server after a move is unknown, so the hour-long check of
-  the device count stays in place.
+  second one. Nothing is changed automatically.
+- The card goes away once the entry uses the server Shelly names, once a
+  later token names the configured server again, or once cloud control is
+  switched off. If most devices are still missing then, it turns into the
+  missing-devices text instead. An Ignore survives all of this, and a
+  restart. Without cloud control nothing changes.
+- Not yet confirmed on a real server move: whether Shelly's token names the
+  new server after a move is unknown, so the hour-long check of the device
+  count stays in place. Its card no longer claims "for more than an hour",
+  because it can now also take over from the token text sooner.
 - **Docs:** `docs/AUTH_KEY.md` now says which token claims are read, and
   that the token refresh and the cloud-control connection go to the
   configured server.
