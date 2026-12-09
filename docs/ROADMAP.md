@@ -19,7 +19,8 @@ traceability only. No upstream merges are expected.
 ## Scope target
 
 - **Achieved:** installable via **HACS** — the integration is in the HACS
-  default store, so no custom-repository URL is needed.
+  default store, so no custom-repository URL is needed. Since Home Assistant
+  2026.11 the same catalog is built in as the **Marketplace**.
 - **Not a goal for now:** submission to **Home Assistant Core**. Code is
   kept Core-compatible in style (no personal references in source, English
   log messages, proper exception types, translations), but the full Core

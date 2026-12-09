@@ -303,10 +303,10 @@ genau das, was Leute in öffentliche Issues kopieren. Der Punkt ist lösbar — 
 Werkzeug könnte über Hashes vergleichen und nie etwas Sensibles ausgeben — und
 genau deshalb ist er der *zweite* Grund und nicht der erste.
 
-Wenn du prüfen willst, ob das von HACS Installierte diesem Repository entspricht:
-die Release-ZIPs werden von GitHub Actions aus dem getaggten Commit gebaut, du
-kannst den installierten Ordner also gegen den Quelltext deiner Version
-vergleichen.
+Wenn du prüfen willst, ob das vom Marketplace oder von HACS Installierte diesem
+Repository entspricht: die Release-ZIPs werden von GitHub Actions aus dem
+getaggten Commit gebaut, du kannst den installierten Ordner also gegen den
+Quelltext deiner Version vergleichen.
 
 ---
 

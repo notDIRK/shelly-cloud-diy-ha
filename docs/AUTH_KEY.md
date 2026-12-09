@@ -288,9 +288,9 @@ paste into public issues. That one is solvable — the tool could compare hashes
 and never print anything sensitive — which is precisely why it is the *second*
 reason and not the first.
 
-If you want to verify that what HACS installed matches this repository: release
-ZIPs are built by GitHub Actions from the tagged commit, so you can diff the
-installed folder against the source for the version you are running.
+If you want to verify that what the Marketplace or HACS installed matches this
+repository: release ZIPs are built by GitHub Actions from the tagged commit, so
+you can diff the installed folder against the source for the version you are running.
 
 ---
 

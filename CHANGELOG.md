@@ -46,6 +46,14 @@ which has no release pages.
   roller … failed" in your log, consider
   changing your Shelly password, which issues a new key, and searching your
   log for the old one before sharing it. Found while adding #66.
+- **Docs: installing through the Marketplace.** Since Home Assistant 2026.11
+  the HACS catalog is built in as the Marketplace (Settings → Marketplace);
+  the README now describes that path alongside HACS for Home Assistant
+  2025.11 – 2026.10, including where updates and pre-releases show up. The
+  manifest now declares `connectivity` (`cloud`) and `categories`
+  (`plugs_switches`, `sensors`, `energy.meters_monitoring`), which the
+  Marketplace uses to sort and filter its catalog. Nothing changes for installs
+  that already exist.
 
 ## v0.18.4 — 2026-12-08
 
