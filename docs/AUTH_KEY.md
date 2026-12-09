@@ -173,9 +173,17 @@ reliable way to be rid of it here.
 
 **Where it goes:** three form POSTs, all marked `# CREDENTIAL:` at the call site
 in `api/oauth.py` — the login (to Shelly's fixed login host), the code exchange
-and the refresh (both to your account's own host, named by the login response
-itself). And one WebSocket connection, to your account's host, in
-`api/cloud_ws.py`.
+(to your account's own host, named by the login response itself) and the
+refresh (to the server configured for this entry). And one WebSocket
+connection, to the configured server too, in `api/cloud_ws.py`.
+
+**What is read out of a token, and what for.** Two claims of the access token
+are decoded locally, without a signature check, and never sent anywhere: `exp`,
+to know when to refresh, and `user_api_url`, the server Shelly names for your
+account. Its host is compared with the configured server, and if they differ a
+repair card names both and points to Reconfigure (a follow-up to #71). Nothing
+is changed automatically. The token itself is never logged; the server host
+name is, at debug level.
 
 **Not into the logs, not into a repr.** The token classes override `__repr__`
 so a token cannot be printed by an f-string or a traceback frame, inbound relay

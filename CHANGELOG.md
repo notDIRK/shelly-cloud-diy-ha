@@ -9,6 +9,24 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.18.6 — unreleased
+
+- **New: the server-move card now also comes from cloud control, at once.**
+  Follow-up to #71. If cloud control is switched on, every sign-in token
+  Shelly issues names the server your account lives on. If that server
+  differs from the one the entry is configured for, the existing "account
+  moved" repair card appears right away, without the hour-long wait, names
+  both servers and points to ⋮ → Reconfigure. It is the same card, not a
+  second one, and an Ignore carries over. Nothing is changed automatically.
+  The card clears once the entry uses the server Shelly names, or a later
+  token names the configured server again, and an Ignore also survives a
+  restart. Without cloud control nothing changes. Not yet confirmed on a real server move: whether Shelly's token
+  names the new server after a move is unknown, so the hour-long check of
+  the device count stays in place.
+- **Docs:** `docs/AUTH_KEY.md` now says which token claims are read, and
+  that the token refresh and the cloud-control connection go to the
+  configured server.
+
 ## v0.18.5 — 2026-12-09
 
 ### ⚠ Security: your cloud key could end up in the Home Assistant log

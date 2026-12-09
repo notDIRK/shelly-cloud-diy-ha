@@ -182,9 +182,18 @@ verlässliche Weg, es hier loszuwerden, ist das Abschalten der Option.
 
 **Wohin es geht:** drei Form-POSTs, alle an der Aufrufstelle in `api/oauth.py`
 mit `# CREDENTIAL:` markiert — der Login (an Shellys festen Login-Host), der
-Code-Tausch und der Refresh (beide an den Host deines eigenen Kontos, den die
-Login-Antwort selbst benennt). Dazu eine WebSocket-Verbindung an den Host deines
-Kontos, in `api/cloud_ws.py`.
+Code-Tausch (an den Host deines eigenen Kontos, den die Login-Antwort selbst
+benennt) und der Refresh (an den für diesen Eintrag eingerichteten Server).
+Dazu eine WebSocket-Verbindung, ebenfalls an den eingerichteten Server, in
+`api/cloud_ws.py`.
+
+**Was aus einem Token gelesen wird, und wozu.** Zwei Claims des Access-Tokens
+werden lokal dekodiert, ohne Signaturprüfung, und nirgendwohin geschickt:
+`exp`, um zu wissen, wann erneuert wird, und `user_api_url`, der Server, den
+Shelly für dein Konto nennt. Sein Host wird mit dem eingerichteten Server
+verglichen; weichen sie ab, nennt eine Reparaturkarte beide und verweist auf
+„Neu konfigurieren“ (Nachtrag zu #71). Automatisch wird nichts geändert. Das
+Token selbst wird nie geloggt, der Server-Hostname auf Debug-Ebene schon.
 
 **Nicht ins Log und nicht in ein repr.** Die Token-Klassen überschreiben
 `__repr__`, damit ein Token nicht durch einen f-String oder einen Traceback
