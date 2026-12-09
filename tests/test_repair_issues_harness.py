@@ -648,8 +648,26 @@ async def test_ignore_survives_the_swap_between_the_two_account_moved_texts(
         server_uri="",
     )
     assert reg.async_get_issue(DOMAIN, iid) is not None
-    # … a token naming the configured server clears it.
+    # … a token naming the configured server hands it to the count check
+    # (no coordinator is loaded here, so the count is unknown) — Ignore kept …
     async_manage_token_server_issue(
         hass, entry, _jwt_with_server("https://shelly-50-eu.shelly.cloud/")
+    )
+    handed = reg.async_get_issue(DOMAIN, iid)
+    assert handed.data == {"count_decides": 1}
+    assert handed.dismissed_version == HA_VERSION
+    # … the count still holds: its own text comes back, still ignored …
+    async_manage_account_moved_issue(
+        hass, entry, active=True, missing_count=3, known_count=4,
+        server_uri="shelly-50-eu.shelly.cloud",
+    )
+    back = reg.async_get_issue(DOMAIN, iid)
+    assert back.translation_key == ISSUE_ACCOUNT_MOVED
+    assert back.dismissed_version == HA_VERSION
+    assert not back.data
+    # … and only the devices returning deletes it.
+    async_manage_account_moved_issue(
+        hass, entry, active=False, missing_count=0, known_count=4,
+        server_uri="",
     )
     assert reg.async_get_issue(DOMAIN, iid) is None

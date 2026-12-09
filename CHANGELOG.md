@@ -19,8 +19,9 @@ which has no release pages.
   both servers and points to ⋮ → Reconfigure. It is the same card, not a
   second one, and an Ignore carries over. Nothing is changed automatically.
   The card clears once the entry uses the server Shelly names, or a later
-  token names the configured server again, and an Ignore also survives a
-  restart. Without cloud control nothing changes. Not yet confirmed on a real server move: whether Shelly's token
+  token names the configured server again — unless most devices are still
+  missing, in which case it turns back into the device-count text. An
+  Ignore survives all of this, and a restart. Without cloud control nothing changes. Not yet confirmed on a real server move: whether Shelly's token
   names the new server after a move is unknown, so the hour-long check of
   the device count stays in place.
 - **Docs:** `docs/AUTH_KEY.md` now says which token claims are read, and

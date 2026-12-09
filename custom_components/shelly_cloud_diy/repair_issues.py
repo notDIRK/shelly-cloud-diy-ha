@@ -155,6 +155,11 @@ ISSUE_ACCOUNT_MOVED = "account_moved"
 # see async_manage_token_server_issue.
 TRANSLATION_ACCOUNT_MOVED_REPORTED = "account_moved_reported"
 
+# Issue ``data`` flag: a token has since named the configured server, so the
+# card now waits for the device-count check to keep it (in its own text) or
+# delete it. Stored on the issue, so it survives a reload with the card.
+_COUNT_DECIDES = "count_decides"
+
 # Longest host name DNS allows. A claim longer than that is not a server
 # address, and it is remote text on its way into a repair card.
 _MAX_HOST_LEN = 253
@@ -571,10 +576,13 @@ def async_manage_account_moved_issue(
     different server (async_manage_token_server_issue). While the card shows
     THAT variant, this device-count path leaves it alone in both directions:
     it neither overwrites the named server with a count nor deletes the card
-    because the devices happen to be reported. Only a later token clears it.
+    because the devices happen to be reported — until a later token names the
+    configured server and hands the card over (``count_decides``): then this
+    path decides, upserting its own text (Ignore kept) or deleting.
     """
     iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
-    if _shows_reported_server(hass, iid):
+    reported = _reported_card(hass, iid)
+    if reported is not None and not (reported.data or {}).get(_COUNT_DECIDES):
         return
     if active:
         ir.async_create_issue(
@@ -606,18 +614,65 @@ def async_manage_account_moved_issue(
             ir.async_delete_issue(hass, DOMAIN, iid)
 
 
-def _shows_reported_server(hass: HomeAssistant, iid: str) -> bool:
-    """True if the card is raised and shows the token-reported variant.
+def _reported_card(hass: HomeAssistant, iid: str) -> ir.IssueEntry | None:
+    """The raised card if it shows the token-reported variant, else ``None``.
 
     Read from the issue registry, like every existence check here. A card
     restored inactive after a restart carries no translation key and counts
     as not shown.
     """
     issue = ir.async_get(hass).async_get_issue(DOMAIN, iid)
-    return (
+    if (
         issue is not None
         and issue.active
         and issue.translation_key == TRANSLATION_ACCOUNT_MOVED_REPORTED
+    ):
+        return issue
+    return None
+
+
+def _count_condition(hass: HomeAssistant, entry: ConfigEntry) -> bool | None:
+    """The device-count condition of this entry's last poll, or ``None``.
+
+    ``None`` when no loaded coordinator can say — the entry is not set up,
+    or this is not a coordinator at all.
+    """
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return None
+    coordinator = data.get(DOMAIN, {}).get(entry.entry_id)
+    value = getattr(coordinator, "account_moved_condition", None)
+    return value if isinstance(value, bool) else None
+
+
+@callback
+def _retire_reported_card(
+    hass: HomeAssistant, entry: ConfigEntry, issue
+) -> None:
+    """The reported server no longer differs: delete or hand to the count.
+
+    Deleting while the device count still holds would let the count check
+    raise the card again, as a NEW issue — without the user's Ignore. So the
+    card is deleted only when the count condition is known not to hold.
+    Otherwise it is marked for the count check, which on its next verdict
+    either upserts its own text (Ignore kept) or deletes it.
+    """
+    iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
+    if _count_condition(hass, entry) is False:
+        ir.async_delete_issue(hass, DOMAIN, iid)
+        return
+    if (issue.data or {}).get(_COUNT_DECIDES):
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        iid,
+        data={_COUNT_DECIDES: 1},
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=TRANSLATION_ACCOUNT_MOVED_REPORTED,
+        translation_placeholders=issue.translation_placeholders,
     )
 
 
@@ -641,8 +696,9 @@ def async_manage_token_server_issue(
 
     Never touches the entry's configuration and never blocks the token: it
     only reports. A missing or unreadable claim does nothing at all. A token
-    naming the configured host clears the card only if the card shows this
-    variant; a count-based card belongs to the poll.
+    naming the configured host retires the card only if the card shows this
+    variant (see _retire_reported_card); a count-based card belongs to the
+    poll.
     """
     configured = entry.data.get(CONF_SERVER_URI)
     reported_uri = server_uri_from_access_token(access_token)
@@ -671,8 +727,8 @@ def async_manage_token_server_issue(
                 "server_uri": str(server_host(configured)),
             },
         )
-    elif _shows_reported_server(hass, iid):
-        ir.async_delete_issue(hass, DOMAIN, iid)
+    elif (issue := _reported_card(hass, iid)) is not None:
+        _retire_reported_card(hass, entry, issue)
 
 
 @callback
@@ -688,12 +744,12 @@ def async_reconcile_reported_server(
     older than the one that raised the card.
     """
     iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
-    if not _shows_reported_server(hass, iid):
+    issue = _reported_card(hass, iid)
+    if issue is None:
         return
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, iid)
     reported = (issue.translation_placeholders or {}).get("reported_server")
     if token_server_mismatch(reported, entry.data.get(CONF_SERVER_URI)) is False:
-        ir.async_delete_issue(hass, DOMAIN, iid)
+        _retire_reported_card(hass, entry, issue)
 
 
 @callback

@@ -1432,6 +1432,17 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return {d for d in raw if isinstance(d, str)}
         return None
 
+    @property
+    def account_moved_condition(self) -> bool:
+        """Whether the last successful poll was missing most known devices.
+
+        The count condition of the server-move card, matured or not. Read
+        by the token-server check (repair_issues) so a token naming the
+        configured server does not delete a card the count would raise
+        again, un-ignored.
+        """
+        return self._moved_streak > 0
+
     def _registered_shelly_ids(self) -> set[str]:
         """Shelly ids of the enabled HA devices this entry owns.
 

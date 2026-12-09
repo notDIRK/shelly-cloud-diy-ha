@@ -87,6 +87,7 @@ class _Issue:
     translation_key: str | None
     translation_placeholders: dict[str, str] | None
     severity: Any = None
+    data: dict[str, Any] | None = None
     is_fixable: bool | None = None
     is_persistent: bool | None = None
     dismissed_version: str | None = None
@@ -131,7 +132,7 @@ class _FakeIr:
 
     def async_create_issue(
         self, hass, domain, iid, *, is_fixable, is_persistent, severity,
-        translation_key, translation_placeholders=None, **_kw,
+        translation_key, translation_placeholders=None, data=None, **_kw,
     ) -> None:
         old = self.reg.issues.get((domain, iid))
         self.reg.issues[(domain, iid)] = _Issue(
@@ -139,6 +140,7 @@ class _FakeIr:
             translation_key=translation_key,
             translation_placeholders=translation_placeholders,
             severity=severity,
+            data=data,
             is_fixable=is_fixable,
             is_persistent=is_persistent,
             dismissed_version=old.dismissed_version if old else None,
@@ -163,8 +165,19 @@ def _entry(server: str = OLD) -> SimpleNamespace:
     )
 
 
-def _check(entry: SimpleNamespace, token: str) -> None:
-    ri.async_manage_token_server_issue(None, entry, token)
+def _hass(count: bool | None) -> Any:
+    """A hass whose loaded coordinator reports the count condition.
+
+    ``None``: no coordinator is loaded, so the condition is unknown.
+    """
+    if count is None:
+        return None
+    coordinator = SimpleNamespace(account_moved_condition=count)
+    return SimpleNamespace(data={DOMAIN: {"entry-test": coordinator}})
+
+
+def _check(entry: SimpleNamespace, token: str, *, count: bool | None = False) -> None:
+    ri.async_manage_token_server_issue(_hass(count), entry, token)
 
 
 def _count_card(active: bool) -> None:
@@ -322,6 +335,63 @@ def test_a_mismatching_token_takes_over_a_count_based_card(reg) -> None:
     assert len(reg.issues) == 1
 
 
+# ── Part C2: a matching token never costs an Ignore the count would need ─
+
+
+def test_a_matching_token_while_the_count_holds_keeps_the_card(reg) -> None:
+    """Negative control of test_a_later_matching_token_clears_the_card:
+    only the count condition differs."""
+    _check(_entry(), _token(f"https://{NEW}"))
+    reg.ignore(IID)
+    _check(_entry(), _token(f"https://{OLD}"), count=True)
+    assert reg.get() is not None and reg.get().active
+    assert reg.get().data == {"count_decides": 1}
+    assert "delete" not in reg.log
+
+
+def test_the_count_then_takes_the_card_over_with_the_ignore(reg) -> None:
+    _check(_entry(), _token(f"https://{NEW}"))
+    reg.ignore(IID)
+    _check(_entry(), _token(f"https://{OLD}"), count=True)
+    _count_card(active=True)                     # the hour has matured
+    issue = reg.get()
+    assert issue.translation_key == "account_moved"
+    assert issue.translation_placeholders["missing"] == "19"
+    assert issue.dismissed_version == "2026.12"
+    assert not issue.data
+    assert "delete" not in reg.log
+
+
+def test_an_unknown_count_hands_over_and_a_healthy_poll_then_deletes(reg) -> None:
+    """No coordinator loaded (e.g. a sign-in while the entry is not set up)."""
+    _check(_entry(), _token(f"https://{NEW}"))
+    _check(_entry(), _token(f"https://{OLD}"), count=None)
+    assert reg.get().data == {"count_decides": 1}
+    _count_card(active=False)
+    assert reg.get() is None
+
+
+def test_a_new_mismatch_takes_the_card_back_from_the_count(reg) -> None:
+    _check(_entry(), _token(f"https://{NEW}"))
+    _check(_entry(), _token(f"https://{OLD}"), count=True)
+    _check(_entry(), _token(f"https://{NEW}"))
+    assert not reg.get().data
+    _count_card(active=False)                    # healthy poll: stands aside
+    assert reg.get().translation_key == REPORTED
+
+
+def test_the_coordinator_exposes_the_count_condition() -> None:
+    from custom_components.shelly_cloud_diy.coordinator import (
+        ShellyCloudCoordinator,
+    )
+
+    coord = ShellyCloudCoordinator.__new__(ShellyCloudCoordinator)
+    coord._moved_streak = 0
+    assert coord.account_moved_condition is False
+    coord._moved_streak = 3
+    assert coord.account_moved_condition is True
+
+
 # ── Part D: the poll's count path stands aside for the reported card ──
 
 
@@ -391,25 +461,34 @@ def test_ignore_is_not_kept_once_a_matching_token_cleared_the_card(reg) -> None:
 
 def test_reconfiguring_to_the_reported_server_clears_the_card(reg) -> None:
     _check(_entry(OLD), _token(f"https://{NEW}"))
-    ri.async_reconcile_reported_server(None, _entry(f"https://{NEW}/"))
+    ri.async_reconcile_reported_server(_hass(False), _entry(f"https://{NEW}/"))
     assert reg.get() is None
+
+
+def test_reconfiguring_while_the_count_holds_hands_the_card_over(reg) -> None:
+    """Negative control of the above: only the count condition differs."""
+    _check(_entry(OLD), _token(f"https://{NEW}"))
+    reg.ignore(IID)
+    ri.async_reconcile_reported_server(_hass(True), _entry(NEW))
+    assert reg.get().data == {"count_decides": 1}
+    assert reg.get().dismissed_version == "2026.12"
 
 
 def test_a_reload_on_the_old_server_keeps_the_card(reg) -> None:
     """Negative control: only the configured server differs."""
     _check(_entry(OLD), _token(f"https://{NEW}"))
-    ri.async_reconcile_reported_server(None, _entry(OLD))
+    ri.async_reconcile_reported_server(_hass(False), _entry(OLD))
     assert reg.get() is not None and reg.get().active
 
 
 def test_reconcile_never_touches_a_count_based_card(reg) -> None:
     _count_card(active=True)
-    ri.async_reconcile_reported_server(None, _entry(NEW))
+    ri.async_reconcile_reported_server(_hass(False), _entry(NEW))
     assert reg.get().translation_key == "account_moved"
 
 
 def test_reconcile_never_raises_a_card(reg) -> None:
-    ri.async_reconcile_reported_server(None, _entry(NEW))
+    ri.async_reconcile_reported_server(_hass(False), _entry(NEW))
     assert reg.log == []
 
 
