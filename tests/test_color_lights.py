@@ -399,7 +399,10 @@ def _client(monkeypatch) -> tuple[ShellyCloudControl, list]:
     client = ShellyCloudControl(None, "shelly-42-eu.shelly.cloud", FAKE_KEY)  # type: ignore[arg-type]
     calls: list = []
 
-    async def _post_json(path: str, payload: dict, params: dict | None = None) -> Any:
+    async def _post_json(
+        path: str, payload: dict, params: dict | None = None, *, command: bool = False
+    ) -> Any:
+        assert command is True, "set/light must use the command success rule"
         calls.append((path, payload, params))
         return {}
 

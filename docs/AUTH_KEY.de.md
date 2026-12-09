@@ -47,7 +47,7 @@ Selbst nachsehen:
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 ```
 
-Zehn Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder davon ist:
+Zwölf Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder davon ist:
 
 | Was es ist | Wo |
 |---|---|
@@ -56,7 +56,7 @@ Zehn Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder
 | **gesendet** — JSON-Body-Feld, v2-Metadaten | `get_device_configs` |
 | **gesendet** — Query-Parameter, v2-Farblicht | `light_set` |
 | **gesendet** — Query-Parameter, v2-Cover | `roller_control` |
-| **nicht gesendet** — den Schlüssel aus einem Ablehnungsauszug entfernen, bevor die Diagnose ihn aufbewahrt (2 Treffer) | `_refusal_detail` |
+| **nicht gesendet** — den Schlüssel und seine URL-kodierten Formen aus einem Ablehnungsauszug entfernen, bevor Diagnose oder Logzeile ihn aufbewahren (4 Treffer) | `_refusal_detail` |
 | nicht der Schlüssel — `invalid_auth_key`, Shellys Fehlercode, gesucht in einer Ablehnung (3 Treffer: Code und zwei Docstrings) | `_names_the_key`, `ShellyCloudAuthError` |
 
 Es sind also **vier** Stellen, die ihn übertragen. Jede Übertragung steht
@@ -259,7 +259,7 @@ Führe das gegen den installierten Code aus
 Nichts davon führt Code von mir aus.
 
 ```bash
-# 1. Jede Stelle, die den Schlüssel benutzt — erwartet: 10 Treffer, alle in api/cloud_control.py
+# 1. Jede Stelle, die den Schlüssel benutzt — erwartet: 12 Treffer, alle in api/cloud_control.py
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 
 # 2. Jede ausgehende Anfrage der gesamten Integration

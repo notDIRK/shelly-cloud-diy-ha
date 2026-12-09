@@ -45,7 +45,7 @@ Check for yourself:
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 ```
 
-Ten hits, all in that one file, and it is worth knowing what each one is:
+Twelve hits, all in that one file, and it is worth knowing what each one is:
 
 | What it is | Where |
 |---|---|
@@ -54,7 +54,7 @@ Ten hits, all in that one file, and it is worth knowing what each one is:
 | **sent** — JSON body field, v2 metadata | `get_device_configs` |
 | **sent** — query parameter, v2 colour light | `light_set` |
 | **sent** — query parameter, v2 cover | `roller_control` |
-| **not sent** — removing the key from a refusal excerpt before diagnostics keep it (2 hits) | `_refusal_detail` |
+| **not sent** — removing the key, and its URL-encoded forms, from a refusal excerpt before diagnostics or a log line keep it (4 hits) | `_refusal_detail` |
 | not the key — `invalid_auth_key`, Shelly's error code, matched in a refusal body (3 hits: code and two docstrings) | `_names_the_key`, `ShellyCloudAuthError` |
 
 So there are **four** places that transmit it. Every transmission is written
@@ -246,7 +246,7 @@ Run these against the installed code
 them run anything I wrote.
 
 ```bash
-# 1. Every place the key is used — expect 10 hits, all in api/cloud_control.py
+# 1. Every place the key is used — expect 12 hits, all in api/cloud_control.py
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 
 # 2. Every outbound request in the whole integration

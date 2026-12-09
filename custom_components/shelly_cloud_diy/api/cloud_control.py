@@ -52,10 +52,12 @@ four transmissions can be enumerated by reading, not by inference.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus
 
 import aiohttp
 
@@ -120,6 +122,16 @@ _SERVICE_KEY_RE = re.compile(r"^service:\d+$")
 # Max device ids per v2 ``/devices/api/get`` request. Shelly caps the batch;
 # 10 is conservative and keeps each request light. (#9)
 _V2_CONFIG_BATCH = 10
+
+
+def _json_or_none(text: str) -> Any:
+    """Parse a command endpoint's body if it is JSON, else ``None``."""
+    if not text.strip():
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 class ShellyCloudError(Exception):
@@ -236,8 +248,23 @@ class ShellyCloudControl:
         arbitrary remote text into a file.
         """
         excerpt = " ".join(text.split())
-        if self._auth_key and self._auth_key in excerpt:
-            excerpt = excerpt.replace(self._auth_key, "<redacted>")
+        if self._auth_key:
+            # The plain key and the forms a server would echo it in after
+            # reading it out of a query string: percent-encoded (``/`` and
+            # ``=`` become ``%2F`` / ``%3D``) and form-encoded (``+`` becomes
+            # ``%2B``, a space ``+``). Longest first, so no form is left half
+            # replaced by a shorter one that is a prefix of it. Matched
+            # without regard to case, because percent-escapes may come back
+            # as ``%2f``; over-redacting a look-alike costs nothing.
+            forms = {
+                self._auth_key,
+                quote(self._auth_key, safe=""),
+                quote_plus(self._auth_key),
+            }
+            for form in sorted(forms, key=len, reverse=True):
+                excerpt = re.sub(
+                    re.escape(form), "<redacted>", excerpt, flags=re.IGNORECASE
+                )
         return excerpt[:_MAX_REFUSAL_DETAIL_LEN]
 
     @staticmethod
@@ -341,8 +368,15 @@ class ShellyCloudControl:
         path: str,
         payload: dict[str, Any],
         params: dict[str, Any] | None = None,
+        *,
+        command: bool = False,
     ) -> Any:
         """POST a JSON request and return the parsed JSON body.
+
+        ``command=True`` is for the v2 control endpoints, where Shelly
+        documents success as "HTTP 200" and nothing about the body: any 2xx
+        is then success, and a body that is empty or not JSON returns
+        ``None`` instead of raising.
 
         Used by v2 endpoints, which take a JSON body and return a JSON array
         or object directly — not the v1 ``{"isok": …, "data": …}`` envelope.
@@ -357,6 +391,13 @@ class ShellyCloudControl:
         url = f"{self._base_url}{path}"
 
         data: Any = None
+        # Built inside the handler, raised outside it. Raising in the
+        # ``except`` would chain the aiohttp error as ``__context__`` (and
+        # ``from err`` as ``__cause__``), and both a timeout's and a client
+        # error's text carry the request URL — which on the v2 command
+        # endpoints holds the auth_key. Home Assistant prints the whole chain
+        # whenever it logs the error with a traceback.
+        failure: ShellyCloudTransportError | None = None
         for attempt in range(2):
             try:
                 async with self._session.post(
@@ -401,18 +442,27 @@ class ShellyCloudControl:
                             f"Shelly Cloud answered HTTP {response.status} on "
                             f"{path}: {self._refusal_detail(body_text)}"
                         )
-                    data = await response.json(content_type=None)
+                    if command:
+                        data = _json_or_none(await response.text())
+                    else:
+                        data = await response.json(content_type=None)
                     break
-            except asyncio.TimeoutError as err:
-                raise ShellyCloudTransportError(f"Timeout calling {path}") from err
+            except asyncio.TimeoutError:
+                # aiohttp's own timeouts name the URL ("Connection timeout to
+                # host <url>"), so not even the type of this one is kept.
+                failure = ShellyCloudTransportError(f"Timeout calling {path}")
+                break
             except aiohttp.ClientError as err:
                 # NEVER interpolate ``err`` here, for the same reason as in
                 # api/oauth.py: a ClientResponseError's text includes the
                 # request URL, which on this path can hold the auth_key.
-                raise ShellyCloudTransportError(
+                failure = ShellyCloudTransportError(
                     f"HTTP error calling {path} ({type(err).__name__})"
-                ) from err
+                )
+                break
 
+        if failure is not None:
+            raise failure from None
         return data
 
     # ── Status endpoints ────────────────────────────────────────────────
@@ -783,6 +833,7 @@ class ShellyCloudControl:
             "/v2/devices/api/set/light",
             {"id": device_id, "channel": channel, **command},
             params={"auth_key": self._auth_key},
+            command=True,
         )
         return data if isinstance(data, dict) else {}
 
@@ -840,6 +891,7 @@ class ShellyCloudControl:
                 "/v2/devices/api/set/cover",
                 {"id": device_id, "channel": channel, "position": position},
                 params={"auth_key": self._auth_key},
+                command=True,
             )
             return data if isinstance(data, dict) else {}
 

@@ -31,8 +31,11 @@ which has no release pages.
   the address, as Shelly documents it, and when Shelly answered with an error
   the full address — key included — ended up in the error message that is
   logged. The message now names only the endpoint, the HTTP status and
-  Shelly's own (key-free) answer. If you operate a Gen2+ cover through this
-  integration and have seen "Command roller … failed" in your log, consider
+  Shelly's own answer with the key removed, in plain or URL-encoded form.
+  Network errors and timeouts no longer carry the original error along, whose
+  text names the address too and which appeared in logged tracebacks. If you
+  operate a Gen2+ cover through this integration and have seen "Command
+  roller … failed" in your log, consider
   changing your Shelly password, which issues a new key, and searching your
   log for the old one before sharing it. Found while adding #66.
 
