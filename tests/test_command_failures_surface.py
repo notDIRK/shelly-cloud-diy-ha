@@ -3,7 +3,7 @@
 Before this change ``send_command`` raised only for auth refusals; every other
 failure — Shelly answering with an error, a timeout, the rate limit, an
 invalid action, an unknown command — was logged and turned into ``None``. A
-user pressing a cover, switch, Gen1 light or gas mute control saw nothing
+user pressing a cover, switch or light control saw nothing
 happen. The colour-light path (``async_set_light``) already raised for every
 failure; ``send_command`` now follows the same rule.
 
@@ -32,10 +32,6 @@ from custom_components.shelly_cloud_diy.api.cloud_control import (
     ShellyCloudError,
     ShellyCloudRateLimitError,
     ShellyCloudTransportError,
-)
-from custom_components.shelly_cloud_diy.button import (
-    ShellyGasMuteButton,
-    ShellyGasUnmuteButton,
 )
 from custom_components.shelly_cloud_diy.coordinator import ShellyCloudCoordinator
 from custom_components.shelly_cloud_diy.cover import ShellyCover
@@ -335,10 +331,3 @@ def test_a_failed_cover_command_raises(scheduled, gen2, call) -> None:
         asyncio.run(call(cover))
     assert cover.current_cover_position == 70
     assert cover.is_opening is False and cover.is_closing is False
-
-
-@pytest.mark.parametrize("cls", [ShellyGasMuteButton, ShellyGasUnmuteButton])
-def test_a_failed_gas_mute_press_raises(scheduled, cls) -> None:
-    button = _entity(cls, _failing({"gas_sensor": {"alarm_state": "none"}}))
-    with pytest.raises(HomeAssistantError):
-        asyncio.run(button.async_press())
