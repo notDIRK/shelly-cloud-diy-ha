@@ -467,7 +467,7 @@ class ShellyCloudControl:
         # error's text carry the request URL — which on the v2 command
         # endpoints holds the auth_key. Home Assistant prints the whole chain
         # whenever it logs the error with a traceback.
-        failure: ShellyCloudTransportError | None = None
+        failure: ShellyCloudError | None = None
         for attempt in range(2):
             try:
                 async with self._session.post(
@@ -517,7 +517,22 @@ class ShellyCloudControl:
                     if command:
                         data = _json_or_none(await response.text(errors="replace"))
                     else:
-                        data = await response.json(content_type=None)
+                        try:
+                            data = await response.json(content_type=None)
+                        except ValueError:
+                            # Not JSON or not UTF-8 (UnicodeDecodeError is a
+                            # ValueError): a cloud answer, reported like the
+                            # v1 path — the background lookups catch only
+                            # ShellyCloudError.
+                            detail = self._refusal_detail(
+                                await response.text(errors="replace")
+                            )
+                            failure = ShellyCloudError(
+                                f"Shelly Cloud answered with something that "
+                                f"is not JSON on {path}: {detail}",
+                                status=response.status,
+                                detail=detail,
+                            )
                     break
             except asyncio.TimeoutError:
                 # aiohttp's own timeouts name the URL ("Connection timeout to

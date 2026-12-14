@@ -11,6 +11,11 @@ which has no release pages.
 
 ## Unreleased
 
+- **Breaking: the three Shelly Gas buttons are gone** (details below).
+  Automations or scripts that press Self-Test, Mute Alarm or Unmute Alarm
+  must be changed: use Home Assistant's own Shelly integration (local
+  connection) for muting and the self-test, or the button on the device or
+  the Shelly app.
 - **Removed: the three Shelly Gas buttons (Self-Test, Mute Alarm, Unmute
   Alarm).** The Shelly Cloud Control API documents no command for any of
   them. Self-Test never worked: pressing it sent nothing and only wrote
@@ -25,14 +30,14 @@ which has no release pages.
   app.
 - **Fixed: a failed command now shows an error in Home Assistant.** When a
   switch, cover or light (other than the colour lights) command failed —
-  Shelly answered with an error, the cloud was unreachable, or the 1
-  request per second rate limit was hit — the integration only wrote it to
-  the log, and in the UI simply nothing happened. Now the action shows an error, as the colour lights already
-  did. The message names the command, the device and the kind of failure;
-  the log line next to it adds the HTTP status and Shelly's answer with the
-  cloud key cut out.
-- **Hardening: the cloud key cannot reach the log through an error answer
-  from Shelly.** Since v0.18.5 a refused cover or colour-light command was
+  Shelly answered with an error, the cloud was unreachable, or the 1 request
+  per second rate limit was hit — the integration only wrote it to the log,
+  and in the UI simply nothing happened. Now the action shows an error, as
+  the colour lights already did. The message names the command, the device
+  and the kind of failure; the log line next to it adds the HTTP status and
+  Shelly's answer with the cloud key cut out.
+- **Hardening: Shelly's error answers no longer pass the cloud key into the
+  log.** Since v0.18.5 a refused cover or colour-light command was
   logged with the key cut out of Shelly's answer. The other requests — the
   regular status poll, switches, covers on older devices, Gen1/Gen2 lights,
   the device list — still passed an error answer on unchanged into the log
@@ -41,11 +46,14 @@ which has no release pages.
   URL-encoded forms, and in those forms with `/` written as `\/` (as many
   servers write JSON), in any upper/lower case. A key written in some other
   encoding would not be caught. It is not known whether Shelly ever repeats
-  the key in an error answer at all. The same masking now also covers the
-  diagnostics download's record of the last refused poll.
+  the key in an error answer at all. The diagnostics download's record of
+  the last refused poll was already masked; the `\/` forms are new there.
 - An answer that is not valid JSON, or not even valid text (an error page
   from a proxy, for example), is now reported as a Shelly Cloud error
   instead of as an invalid command, or on the status poll as a failed poll.
+- **Fixed:** such an answer to the background lookup of virtual-component
+  settings (names, units, ranges) is now a logged, skipped lookup instead of
+  an unhandled error in the log.
 
 ## v0.18.6 — 2026-12-09
 

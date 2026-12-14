@@ -31,6 +31,7 @@ from yarl import URL
 
 from custom_components.shelly_cloud_diy.api.cloud_control import (
     ShellyCloudControl,
+    ShellyCloudError,
     ShellyCloudTransportError,
 )
 
@@ -228,7 +229,8 @@ def test_a_400_on_set_light_is_still_a_refusal() -> None:
 
 
 def test_a_metadata_read_still_insists_on_json() -> None:
-    """Reads are untouched: a non-JSON body there is still an error."""
+    """A non-JSON body on a read is still an error — a ShellyCloudError, the
+    one type the background lookups catch, not the decoder's ValueError."""
     api = ShellyCloudControl(_Session(200, "OK"), SERVER, FAKE_KEY)  # type: ignore[arg-type]
-    with pytest.raises(ValueError):
+    with pytest.raises(ShellyCloudError):
         asyncio.run(api._post_json("/v2/devices/api/get", {}))  # noqa: SLF001
