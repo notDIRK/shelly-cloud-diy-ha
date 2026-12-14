@@ -135,7 +135,26 @@ def _json_or_none(text: str) -> Any:
 
 
 class ShellyCloudError(Exception):
-    """Base class for all Cloud-Control-API errors raised by this client."""
+    """Base class for all Cloud-Control-API errors raised by this client.
+
+    ``status`` is the HTTP status when one is known. ``detail`` is a capped,
+    key-masked excerpt of Shelly's answer (see
+    :meth:`ShellyCloudControl._refusal_detail`) when the client has one; it
+    is the only piece of a remote answer an error may carry, so a consumer
+    can log it as it is.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        detail: str | None = None,
+    ) -> None:
+        """Store the status and the masked excerpt, when known."""
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
 
 
 class ShellyCloudAuthError(ShellyCloudError):
@@ -163,10 +182,8 @@ class ShellyCloudAuthError(ShellyCloudError):
         detail: str | None = None,
     ) -> None:
         """Store what was actually known about the refusal."""
-        super().__init__(message)
+        super().__init__(message, status=status, detail=detail)
         self.confirmed = confirmed
-        self.status = status
-        self.detail = detail
 
 
 class ShellyCloudRateLimitError(ShellyCloudError):
@@ -299,6 +316,10 @@ class ShellyCloudControl:
             payload.update({k: str(v) for k, v in extra.items() if v is not None})
 
         data: dict | None = None
+        # Built inside the handler, raised outside it, as in ``_post_json``:
+        # raising in the ``except`` keeps the aiohttp error as ``__context__``,
+        # and neither its text nor a decoder's belongs in a log line.
+        failure: ShellyCloudError | None = None
         for attempt in range(2):
             try:
                 async with self._session.post(
@@ -332,13 +353,45 @@ class ShellyCloudControl:
                         raise ShellyCloudRateLimitError(
                             "Rate limit exceeded (1 req/s)"
                         )
-                    response.raise_for_status()
-                    data = await response.json(content_type=None)
+                    if response.status >= 400:
+                        # Status and a masked excerpt of Shelly's answer, as
+                        # in ``_post_json`` — not ``raise_for_status()``,
+                        # whose text is aiohttp's and names the URL.
+                        detail = self._refusal_detail(await response.text())
+                        raise ShellyCloudTransportError(
+                            f"Shelly Cloud answered HTTP {response.status} on "
+                            f"{path}: {detail}",
+                            status=response.status,
+                            detail=detail,
+                        )
+                    try:
+                        data = await response.json(content_type=None)
+                    except ValueError:
+                        # Not JSON (a proxy's HTML page, a truncated body):
+                        # an answer from the cloud side, not a bad argument —
+                        # so a ShellyCloudError, never the decoder's
+                        # ValueError, which callers read as "invalid input".
+                        detail = self._refusal_detail(await response.text())
+                        failure = ShellyCloudError(
+                            f"Shelly Cloud answered with something that is "
+                            f"not JSON on {path}: {detail}",
+                            status=response.status,
+                            detail=detail,
+                        )
                     break
-            except asyncio.TimeoutError as err:
-                raise ShellyCloudTransportError(f"Timeout calling {path}") from err
+            except asyncio.TimeoutError:
+                failure = ShellyCloudTransportError(f"Timeout calling {path}")
+                break
             except aiohttp.ClientError as err:
-                raise ShellyCloudTransportError(f"HTTP error calling {path}: {err}") from err
+                # Type only, never ``err``: its text is aiohttp's and can name
+                # the request URL (same rule as ``_post_json``).
+                failure = ShellyCloudTransportError(
+                    f"HTTP error calling {path} ({type(err).__name__})"
+                )
+                break
+
+        if failure is not None:
+            raise failure from None
 
         # Shelly wraps every response in {"isok": bool, "data": …, "errors": …}
         if not isinstance(data, dict):
@@ -351,15 +404,22 @@ class ShellyCloudControl:
             # never touches the key itself. Called out because the audit grep
             # in docs/AUTH_KEY.md returns this line too, and a reader should
             # not have to wonder about it. The raised message carries
-            # ``errors`` (Shelly's own wording), never the credential.
+            # Shelly's own wording only through ``_refusal_detail``, masked
+            # and capped: it travels on into UpdateFailed, reauth and
+            # warnings, and a server is free to echo the key it was sent.
+            detail = self._refusal_detail(str(errors or data))
             if errors and self._names_the_key(str(errors)):
                 raise ShellyCloudAuthError(
-                    f"Auth rejected: {errors}",
+                    f"Auth rejected: {detail}",
                     confirmed=True,
                     status=200,
-                    detail=self._refusal_detail(str(errors)),
+                    detail=detail,
                 )
-            raise ShellyCloudError(f"Shelly Cloud API error on {path}: {errors or data}")
+            raise ShellyCloudError(
+                f"Shelly Cloud API error on {path}: {detail}",
+                status=200,
+                detail=detail,
+            )
 
         return data
 
@@ -437,10 +497,12 @@ class ShellyCloudControl:
                         # auth_key into every log line and exception message of
                         # a refused cover command. Path, status and a key-free
                         # excerpt of Shelly's own answer are what a report needs.
-                        body_text = await response.text()
+                        detail = self._refusal_detail(await response.text())
                         raise ShellyCloudTransportError(
                             f"Shelly Cloud answered HTTP {response.status} on "
-                            f"{path}: {self._refusal_detail(body_text)}"
+                            f"{path}: {detail}",
+                            status=response.status,
+                            detail=detail,
                         )
                     if command:
                         data = _json_or_none(await response.text())

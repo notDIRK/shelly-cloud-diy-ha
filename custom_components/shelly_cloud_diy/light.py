@@ -278,10 +278,12 @@ class ShellyLight(ShellyBaseEntity, LightEntity):
 
     @staticmethod
     def _is_command_ok(response: dict) -> bool:
-        """Check if a command response indicates success.
+        """Check a response ``send_command`` returned, i.e. Shelly accepted.
 
-        A failed command never gets here: ``send_command`` raises, so the
-        optimistic state below is only written once Shelly accepted it.
+        ``send_command`` raises for every failed command, so this only looks
+        for a refusal inside an accepted answer (a JRPC ``error`` or
+        ``isok: false`` in ``data``); the caller writes its optimistic state
+        only when this returns True.
         """
         # Check for JRPC error response (Gen2/Gen3)
         jrpc_response = response.get("response", {})
