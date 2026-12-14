@@ -273,7 +273,7 @@ class _Resp:
         self.status = status
         self._body = body
 
-    async def text(self) -> str:
+    async def text(self, encoding: Any = None, errors: str = "strict") -> str:  # aiohttp signature
         return self._body
 
     async def json(self, content_type=None) -> Any:

@@ -570,7 +570,7 @@ def test_a_non_json_2xx_through_the_real_client_is_success(monkeypatch) -> None:
     class _Resp:
         status = 200
 
-        async def text(self) -> str:
+        async def text(self, encoding: Any = None, errors: str = "strict") -> str:  # aiohttp signature
             return "OK"
 
         async def __aenter__(self):

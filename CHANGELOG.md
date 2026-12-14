@@ -32,12 +32,16 @@ which has no release pages.
   logged with the key cut out of Shelly's answer. The other requests — the
   regular status poll, switches, covers on older devices, Gen1/Gen2 lights,
   the device list — still passed an error answer on unchanged into the log
-  and into the "reconnect" messages. Now every answer is shortened and
-  has the key cut out in all the forms it could appear in, before it goes
-  anywhere. It is not known whether Shelly ever repeats the key in an error
-  answer; this makes sure it would not matter. An answer that is not valid
-  JSON (an error page from a proxy, for example) is now reported as a
-  Shelly Cloud error instead of as an invalid command.
+  and into the "reconnect" messages. Now every error answer is shortened,
+  and the key is cut out of it before it goes anywhere: as it is, in its
+  URL-encoded forms, and in those forms with `/` written as `\/` (as many
+  servers write JSON), in any upper/lower case. A key written in some other
+  encoding would not be caught. It is not known whether Shelly ever repeats
+  the key in an error answer at all. The same masking now also covers the
+  diagnostics download's record of the last refused poll.
+- An answer that is not valid JSON, or not even valid text (an error page
+  from a proxy, for example), is now reported as a Shelly Cloud error
+  instead of as an invalid command, or on the status poll as a failed poll.
 
 ## v0.18.6 — 2026-12-09
 
