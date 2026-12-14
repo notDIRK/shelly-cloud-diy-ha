@@ -131,7 +131,7 @@ ERRORS = {
         f"Shelly Cloud API error on /device/relay/control: {{'bad': '{key}'}}"
     ),
     "transport": lambda key: ShellyCloudTransportError(
-        f"HTTP error calling /device/relay/control: https://x/?auth_key={key}"
+        f"HTTP error calling /device/relay/control: https://x/?key={key}"
     ),
     "rate_limit": lambda key: ShellyCloudRateLimitError(f"Rate limit exceeded {key}"),
 }
