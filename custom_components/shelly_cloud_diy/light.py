@@ -250,7 +250,7 @@ class ShellyLight(ShellyBaseEntity, LightEntity):
         on: bool,
         brightness: int | None = None,
         rgbw: tuple[int, int, int, int] | None = None,
-    ) -> dict | None:
+    ) -> dict:
         """Send the appropriate command for Gen1 or Gen2 light.
 
         NOTE: When using Shelly Cloud Integrator API, even Gen2 devices
@@ -277,12 +277,12 @@ class ShellyLight(ShellyBaseEntity, LightEntity):
         )
 
     @staticmethod
-    def _is_command_ok(response: dict | None) -> bool:
-        """Check if a command response indicates success."""
-        if response is None:
-            _LOGGER.warning("Light command failed: no response")
-            return False
+    def _is_command_ok(response: dict) -> bool:
+        """Check if a command response indicates success.
 
+        A failed command never gets here: ``send_command`` raises, so the
+        optimistic state below is only written once Shelly accepted it.
+        """
         # Check for JRPC error response (Gen2/Gen3)
         jrpc_response = response.get("response", {})
         if "error" in jrpc_response:

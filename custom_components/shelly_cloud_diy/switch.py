@@ -185,7 +185,7 @@ class ShellySwitch(ShellyBaseEntity, SwitchEntity):
             return
         self._update_local_state(False)
 
-    async def _send_switch_command(self, on: bool) -> dict | None:
+    async def _send_switch_command(self, on: bool) -> dict:
         """Send the appropriate command for Gen1 or Gen2 switch.
         
         NOTE: When using Shelly Cloud Integrator API, even Gen2 devices
@@ -201,12 +201,12 @@ class ShellySwitch(ShellyBaseEntity, SwitchEntity):
         )
 
     @staticmethod
-    def _is_command_ok(response: dict | None) -> bool:
-        """Check if a command response indicates success."""
-        if response is None:
-            _LOGGER.warning("Command failed: no response")
-            return False
+    def _is_command_ok(response: dict) -> bool:
+        """Check if a command response indicates success.
 
+        A failed command never gets here: ``send_command`` raises, so the
+        optimistic state below is only written once Shelly accepted it.
+        """
         # Check for JRPC error response (Gen2/Gen3)
         jrpc_response = response.get("response", {})
         if "error" in jrpc_response:

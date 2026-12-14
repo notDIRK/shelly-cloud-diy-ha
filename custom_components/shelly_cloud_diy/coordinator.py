@@ -35,6 +35,7 @@ from .api.cloud_control import (
     ShellyCloudControl,
     ShellyCloudError,
     ShellyCloudRateLimitError,
+    ShellyCloudTransportError,
 )
 from .api.cloud_ws import (
     DeviceOwnership,
@@ -2242,7 +2243,7 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         channel: int = 0,
         action: Any = "toggle",
         gen2: bool = False,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any]:
         """Send a device command and return a response the platforms expect.
 
         This is a compatibility shim over :class:`ShellyCloudControl`. The
@@ -2250,6 +2251,11 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         expected a dict shaped like ``{"data": {"isok": bool}}``. We keep
         that contract so platform files do not all need to be rewritten
         during M1.
+
+        Every failure raises, as :meth:`async_set_light` does: a failure that
+        only reached the log looked exactly like a device that ignored the
+        command. The platforms write their optimistic state only after this
+        returns, so a raised command leaves the polled state in place.
 
         Args:
             device_id: Shelly Cloud device id.
@@ -2262,19 +2268,28 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 an int position 0..100.
 
         Returns:
-            ``{"data": {…}}`` on success, or ``None`` on failure (error logged).
+            ``{"data": {…}}`` once Shelly accepted the command.
 
         Raises:
-            HomeAssistantError: Shelly refused the command on authentication
-                grounds — see :meth:`_command_auth_error`, which also starts
-                the reauth flow when the refusal names the key.
+            HomeAssistantError: The command failed. On authentication
+                grounds see :meth:`_command_auth_error`, which also starts
+                the reauth flow when the refusal names the key; otherwise
+                see :meth:`_command_failure_error`. An unknown ``cmd`` or an
+                action the command cannot take raises too, before anything
+                is sent.
         """
+        # Built inside the handlers, raised outside them: raising in an
+        # ``except`` block keeps the original error as ``__context__`` even
+        # with ``from None``, and its text is remote input that may carry the
+        # key. Home Assistant prints the whole chain with a traceback.
+        failure: HomeAssistantError | None = None
         try:
             if cmd == "relay":
                 turn = self._normalise_turn(action)
                 if turn is None:
-                    _LOGGER.error("Invalid relay action: %r", action)
-                    return None
+                    raise HomeAssistantError(
+                        f"Invalid relay action {action!r} for {device_id}"
+                    )
                 data = await self._api.relay_control(
                     device_id, turn, channel=channel
                 )
@@ -2295,22 +2310,33 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                         device_id, channel=channel, direction=action, gen2=gen2
                     )
                 else:
-                    _LOGGER.error("Invalid roller action: %r", action)
-                    return None
+                    raise HomeAssistantError(
+                        f"Invalid roller action {action!r} for {device_id}"
+                    )
 
             else:
-                _LOGGER.error("Unknown command cmd=%r", cmd)
-                return None
+                raise HomeAssistantError(
+                    f"Unknown command {cmd!r} for {device_id}"
+                )
 
+        except ValueError as err:
+            # Only the client's own argument checks (``Invalid relay turn
+            # value``, ``go_to_pos must be 0..100``, …): local text built from
+            # the arguments, never from a response or the key.
+            failure = HomeAssistantError(
+                f"Invalid {cmd} command for {device_id}: {err}"
+            )
         except ShellyCloudAuthError as err:
             # Raised from a service call, ConfigEntryAuthFailed would only be
             # an error message: Home Assistant starts the reauth flow for it
             # only during setup or a coordinator update. The helper starts
             # it itself, and only when Shelly named the key. (#50)
-            raise self._command_auth_error(err, cmd, device_id) from None
+            failure = self._command_auth_error(err, cmd, device_id)
         except ShellyCloudError as err:
-            _LOGGER.error("Command %s for %s failed: %s", cmd, device_id, err)
-            return None
+            failure = self._command_failure_error(err, cmd, device_id)
+
+        if failure is not None:
+            raise failure from None
 
         # Schedule a *delayed* status refresh. An immediate poll races the
         # optimistic entity state — the cloud may not have propagated the new
@@ -2331,8 +2357,8 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     ) -> None:
         """Send a v2 ``set/light`` command to a Gen2+ colour light. (#66)
 
-        Unlike :meth:`send_command`, which logs and returns ``None``, every
-        failure here raises :class:`HomeAssistantError`. This path has not
+        Like :meth:`send_command`, every failure here raises
+        :class:`HomeAssistantError`. This path has not
         been seen to work on a real Gen3 bulb yet; a refusal that only went
         to the log would look exactly like a bulb that ignored the command,
         and the user who has to confirm it needs to see Shelly's answer.
@@ -2404,6 +2430,35 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return HomeAssistantError(
             f"Shelly Cloud refused the {command} command for {device_id} "
             f"(HTTP {status}) without naming a reason"
+        )
+
+    @staticmethod
+    def _command_failure_error(
+        err: ShellyCloudError, command: str, device_id: str
+    ) -> HomeAssistantError:
+        """Turn a failed HTTP command (not an auth refusal) into a UI error.
+
+        Built, like :meth:`_command_auth_error`, from the command, the device
+        and the kind of failure only — never from ``err``. A v1
+        ``isok: false`` answer puts Shelly's body into the error text
+        unredacted, and a server is free to echo the key it was sent; the
+        client redacts only some of its paths. So neither the message nor
+        the log line carries the error's text, only its type.
+        """
+        if isinstance(err, ShellyCloudRateLimitError):
+            reason = (
+                "Shelly Cloud's rate limit (1 request per second) was "
+                "reached; try again in a few seconds"
+            )
+        elif isinstance(err, ShellyCloudTransportError):
+            reason = "Shelly Cloud could not be reached or answered with an error"
+        else:
+            reason = "Shelly Cloud reported an error"
+        _LOGGER.error(
+            "Command %s for %s failed (%s)", command, device_id, type(err).__name__
+        )
+        return HomeAssistantError(
+            f"The {command} command for {device_id} failed: {reason}"
         )
 
     @staticmethod

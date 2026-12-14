@@ -9,6 +9,25 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## Unreleased
+
+- **Removed: the Shelly Gas "Self-Test" button.** It never worked: pressing
+  it sent nothing and only wrote "Unknown command" to the log. The Shelly
+  Cloud Control API documents no gas self-test command — only the device's
+  local Gen1 API has one — so there is nothing this integration could send.
+  The leftover entity is removed automatically, so it does not linger as
+  "no longer provided". Mute Alarm and Unmute Alarm stay as they were. To
+  run a self-test, use the button on the device or the Shelly app.
+- **Fixed: a failed command now shows an error in Home Assistant.** When a
+  switch, cover, Gen1 light or gas mute/unmute command failed — Shelly
+  answered with an error, the cloud was unreachable, or the 1 request per
+  second rate limit was hit — the integration only wrote it to the log, and
+  in the UI simply nothing happened. Now the action shows an error, as the
+  colour lights already did. The message names the command, the device and
+  the kind of failure; it never contains the cloud key or Shelly's raw
+  answer. A switch or light that failed to switch keeps showing its real
+  state instead of the one you asked for.
+
 ## v0.18.6 — 2026-12-09
 
 - **New: the server-move card now also comes from cloud control, at once.**
