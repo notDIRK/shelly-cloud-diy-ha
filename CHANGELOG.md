@@ -9,7 +9,7 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## Unreleased
+## v0.19.0 — 2026-12-14
 
 - **Breaking: the three Shelly Gas buttons are gone** (details below).
   Automations or scripts that press Self-Test, Mute Alarm or Unmute Alarm
