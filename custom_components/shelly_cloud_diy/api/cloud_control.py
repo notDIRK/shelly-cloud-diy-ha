@@ -273,11 +273,19 @@ class ShellyCloudControl:
             # replaced by a shorter one that is a prefix of it. Matched
             # without regard to case, because percent-escapes may come back
             # as ``%2f``; over-redacting a look-alike costs nothing.
-            forms = {
+            # ``quote`` also with its default ``safe="/"``, the form a query
+            # string keeps ``/`` in.
+            plain_forms = {
                 self._auth_key,
                 quote(self._auth_key, safe=""),
+                quote(self._auth_key),
                 quote_plus(self._auth_key),
             }
+            # Each of them JSON-escaped as well: a raw error body written by
+            # PHP's ``json_encode`` (its default) turns ``/`` into ``\/``.
+            # Other escapes (``\u…``, a server's own encodings) are not
+            # covered — what is covered is listed here, nothing more.
+            forms = plain_forms | {f.replace("/", "\\/") for f in plain_forms}
             for form in sorted(forms, key=len, reverse=True):
                 excerpt = re.sub(
                     re.escape(form), "<redacted>", excerpt, flags=re.IGNORECASE
@@ -328,7 +336,7 @@ class ShellyCloudControl:
                     if response.status == 401 or response.status == 403:
                         # Shelly returns 401 for BOTH a bad auth_key and a
                         # rate-limit hit; only the body tells them apart. (#6)
-                        body_text = await response.text()
+                        body_text = await response.text(errors="replace")
                         if self._is_rate_limit_body(body_text):
                             if attempt == 0:
                                 await asyncio.sleep(_RATE_LIMIT_BACKOFF_S)
@@ -357,7 +365,7 @@ class ShellyCloudControl:
                         # Status and a masked excerpt of Shelly's answer, as
                         # in ``_post_json`` — not ``raise_for_status()``,
                         # whose text is aiohttp's and names the URL.
-                        detail = self._refusal_detail(await response.text())
+                        detail = self._refusal_detail(await response.text(errors="replace"))
                         raise ShellyCloudTransportError(
                             f"Shelly Cloud answered HTTP {response.status} on "
                             f"{path}: {detail}",
@@ -367,11 +375,13 @@ class ShellyCloudControl:
                     try:
                         data = await response.json(content_type=None)
                     except ValueError:
-                        # Not JSON (a proxy's HTML page, a truncated body):
+                        # Not JSON (a proxy's HTML page, a truncated body,
+                        # bytes that are not UTF-8 — UnicodeDecodeError is a
+                        # ValueError too, hence ``errors="replace"`` below):
                         # an answer from the cloud side, not a bad argument —
                         # so a ShellyCloudError, never the decoder's
                         # ValueError, which callers read as "invalid input".
-                        detail = self._refusal_detail(await response.text())
+                        detail = self._refusal_detail(await response.text(errors="replace"))
                         failure = ShellyCloudError(
                             f"Shelly Cloud answered with something that is "
                             f"not JSON on {path}: {detail}",
@@ -465,7 +475,7 @@ class ShellyCloudControl:
                 ) as response:
                     if response.status in (401, 403):
                         # 401 doubles as Shelly's rate-limit signal. (#6)
-                        body_text = await response.text()
+                        body_text = await response.text(errors="replace")
                         if self._is_rate_limit_body(body_text):
                             if attempt == 0:
                                 await asyncio.sleep(_RATE_LIMIT_BACKOFF_S)
@@ -497,7 +507,7 @@ class ShellyCloudControl:
                         # auth_key into every log line and exception message of
                         # a refused cover command. Path, status and a key-free
                         # excerpt of Shelly's own answer are what a report needs.
-                        detail = self._refusal_detail(await response.text())
+                        detail = self._refusal_detail(await response.text(errors="replace"))
                         raise ShellyCloudTransportError(
                             f"Shelly Cloud answered HTTP {response.status} on "
                             f"{path}: {detail}",
@@ -505,7 +515,7 @@ class ShellyCloudControl:
                             detail=detail,
                         )
                     if command:
-                        data = _json_or_none(await response.text())
+                        data = _json_or_none(await response.text(errors="replace"))
                     else:
                         data = await response.json(content_type=None)
                     break

@@ -46,6 +46,16 @@ from custom_components.shelly_cloud_diy.coordinator import ShellyCloudCoordinato
 FAKE_KEY = "FAKE/Key+not=a real credential-0v1m"  # noqa: S105
 KEY_FORMS = (FAKE_KEY, quote(FAKE_KEY, safe=""), quote_plus(FAKE_KEY))
 FORM_IDS = ["plain", "percent", "plus"]
+# JSON-escaped ``/`` (PHP's json_encode default) and ``quote`` with its
+# default ``safe="/"``. The fake key contains ``/`` so every one differs.
+ESCAPED_FORMS = (
+    FAKE_KEY.replace("/", "\\/"),
+    quote(FAKE_KEY),
+    quote(FAKE_KEY).replace("/", "\\/"),
+)
+ESCAPED_IDS = ["json-escaped", "quote-default", "quote-default-json-escaped"]
+assert "/" in FAKE_KEY and len(set(KEY_FORMS + ESCAPED_FORMS)) == 6
+ALL_FORMS = KEY_FORMS + ESCAPED_FORMS
 SERVER = "shelly-42-eu.shelly.cloud"
 DEVICE = "aabbccddeeff"
 
@@ -53,15 +63,17 @@ DEVICE = "aabbccddeeff"
 class _Resp:
     """Shaped like aiohttp's response where ``_post`` reads it."""
 
-    def __init__(self, status: int, body: str) -> None:
+    def __init__(self, status: int, body: str | bytes) -> None:
         self.status = status
-        self._body = body
+        self._raw = body.encode() if isinstance(body, str) else body
 
-    async def text(self) -> str:
-        return self._body
+    async def text(self, encoding: str | None = None, errors: str = "strict") -> str:
+        return self._raw.decode(encoding or "utf-8", errors)
 
     async def json(self, content_type: Any = None) -> Any:
-        return json.loads(self._body)  # JSONDecodeError on garbage, as aiohttp
+        # Strict decode, then parse — as aiohttp: UnicodeDecodeError on bytes
+        # that are not UTF-8, JSONDecodeError on garbage. Both are ValueError.
+        return json.loads(self._raw.decode("utf-8"))
 
     def raise_for_status(self) -> None:
         if self.status >= 400:
@@ -103,10 +115,10 @@ def _chain(err: BaseException) -> list[BaseException]:
 def _assert_key_free(err: BaseException, log: str = "") -> None:
     for link in _chain(err):
         texts = [str(link), repr(link), str(getattr(link, "detail", ""))]
-        for form in KEY_FORMS:
+        for form in ALL_FORMS:
             for text in texts:
                 assert form.lower() not in text.lower(), (type(link), text)
-    for form in KEY_FORMS:
+    for form in ALL_FORMS:
         assert form.lower() not in log.lower()
 
 
@@ -280,3 +292,81 @@ def test_an_argument_the_client_refuses_is_logged(no_refresh, caplog) -> None:
     with pytest.raises(HomeAssistantError, match="(?i)invalid"):
         asyncio.run(coord.send_command(DEVICE, "roller", 0, 150))
     assert any(DEVICE in r.getMessage() for r in caplog.records)
+
+
+# ── Escaped echoes (JSON ``\\/``, ``quote`` with ``safe="/"``) ──────────
+
+
+@pytest.mark.parametrize("form", ESCAPED_FORMS, ids=ESCAPED_IDS)
+def test_an_escaped_echo_in_an_http_500_body_is_masked(form) -> None:
+    # The body as a PHP server writes it: the escape is in the raw text.
+    api = _client(status=500, body='{"error":"INTERNAL","echo":"' + form + '"}')
+    with pytest.raises(ShellyCloudTransportError) as excinfo:
+        asyncio.run(api.relay_control(DEVICE, "on"))
+    _assert_key_free(excinfo.value)
+    assert "<redacted>" in (excinfo.value.detail or "")
+
+
+@pytest.mark.parametrize("form", ESCAPED_FORMS, ids=ESCAPED_IDS)
+@pytest.mark.parametrize("status", [401, 403])
+def test_an_escaped_echo_in_a_refusal_stays_out_of_the_diagnostics(
+    monkeypatch, caplog, status, form
+) -> None:
+    """401/403 ``detail`` becomes ``last_auth_failure`` in the diagnostics."""
+    caplog.set_level(logging.DEBUG)
+    body = '{"isok":false,"errors":{"invalid_token":"' + form + '"}}'
+    coord = _poller(_client(status=status, body=body), monkeypatch)
+    with pytest.raises(UpdateFailed) as excinfo:
+        asyncio.run(coord._async_update_data())
+    _assert_key_free(excinfo.value, caplog.text)
+    detail = coord.last_auth_failure["detail"]
+    assert "<redacted>" in detail
+    for f in ALL_FORMS:
+        assert f.lower() not in detail.lower()
+
+
+@pytest.mark.parametrize("form", ESCAPED_FORMS, ids=ESCAPED_IDS)
+def test_an_escaped_echo_in_a_v2_refusal_stays_out_of_the_warning(
+    no_refresh, caplog, form
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    body = '{"error":"BAD_REQUEST","echo":"' + form + '"}'
+    coord = _commander(_client(status=400, body=body))
+    with pytest.raises(HomeAssistantError) as excinfo:
+        asyncio.run(coord.send_command(DEVICE, "roller", 1, 40, gen2=True))
+    assert "<redacted>" in caplog.text
+    _assert_key_free(excinfo.value, caplog.text)
+
+
+# ── A body that is not UTF-8 ──────────────────────────────────────────
+
+NOT_UTF8 = b"\xff\xfe<html>gateway error</html>"
+
+
+def test_a_non_utf8_command_answer_is_a_cloud_error(no_refresh, caplog) -> None:
+    coord = _commander(_client(body=NOT_UTF8))
+    with pytest.raises(HomeAssistantError) as excinfo:
+        asyncio.run(coord.send_command(DEVICE, "roller", 0, "stop"))
+    assert "invalid" not in str(excinfo.value).lower()
+    assert "Shelly Cloud" in str(excinfo.value)
+
+
+def test_a_non_utf8_poll_answer_is_a_failed_poll(monkeypatch) -> None:
+    coord = _poller(_client(body=NOT_UTF8), monkeypatch)
+    with pytest.raises(UpdateFailed):
+        asyncio.run(coord._async_update_data())
+
+
+@pytest.mark.parametrize("status", [401, 500])
+def test_a_non_utf8_error_body_is_still_reported(monkeypatch, status) -> None:
+    coord = _poller(_client(status=status, body=NOT_UTF8), monkeypatch)
+    with pytest.raises(UpdateFailed):
+        asyncio.run(coord._async_update_data())
+
+
+def test_a_non_utf8_2xx_on_a_v2_command_is_success(no_refresh) -> None:
+    """v2 commands: any 2xx is success, whatever the body (documented)."""
+    coord = _commander(_client(status=200, body=NOT_UTF8))
+    assert asyncio.run(coord.send_command(DEVICE, "roller", 1, 40, gen2=True)) == {
+        "data": {}
+    }
