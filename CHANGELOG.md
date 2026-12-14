@@ -19,14 +19,25 @@ which has no release pages.
   "no longer provided". Mute Alarm and Unmute Alarm stay as they were. To
   run a self-test, use the button on the device or the Shelly app.
 - **Fixed: a failed command now shows an error in Home Assistant.** When a
-  switch, cover, Gen1 light or gas mute/unmute command failed — Shelly
-  answered with an error, the cloud was unreachable, or the 1 request per
-  second rate limit was hit — the integration only wrote it to the log, and
-  in the UI simply nothing happened. Now the action shows an error, as the
-  colour lights already did. The message names the command, the device and
-  the kind of failure; it never contains the cloud key or Shelly's raw
-  answer. A switch or light that failed to switch keeps showing its real
-  state instead of the one you asked for.
+  switch, cover, light (other than the colour lights) or gas mute/unmute
+  command failed — Shelly answered with an error, the cloud was
+  unreachable, or the 1 request per second rate limit was hit — the
+  integration only wrote it to the log, and in the UI simply nothing
+  happened. Now the action shows an error, as the colour lights already
+  did. The message names the command, the device and the kind of failure;
+  the log line next to it adds the HTTP status and Shelly's answer with the
+  cloud key cut out.
+- **Hardening: the cloud key cannot reach the log through an error answer
+  from Shelly.** Since v0.18.5 a refused cover or colour-light command was
+  logged with the key cut out of Shelly's answer. The other requests — the
+  regular status poll, switches, covers on older devices, Gen1/Gen2 lights,
+  the device list — still passed an error answer on unchanged into the log
+  and into the "reconnect" messages. Now every answer is shortened and
+  has the key cut out in all the forms it could appear in, before it goes
+  anywhere. It is not known whether Shelly ever repeats the key in an error
+  answer; this makes sure it would not matter. An answer that is not valid
+  JSON (an error page from a proxy, for example) is now reported as a
+  Shelly Cloud error instead of as an invalid command.
 
 ## v0.18.6 — 2026-12-09
 

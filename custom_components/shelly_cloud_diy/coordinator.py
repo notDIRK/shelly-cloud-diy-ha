@@ -2320,9 +2320,14 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 )
 
         except ValueError as err:
-            # Only the client's own argument checks (``Invalid relay turn
-            # value``, ``go_to_pos must be 0..100``, …): local text built from
-            # the arguments, never from a response or the key.
+            # The client's own argument checks (``Invalid relay turn value``,
+            # ``go_to_pos must be 0..100``, …): local text built from the
+            # arguments, never from a response or the key. A body that is not
+            # JSON does not land here — the client raises ShellyCloudError
+            # for it.
+            _LOGGER.warning(
+                "Command %s for %s not sent: %s", cmd, device_id, err
+            )
             failure = HomeAssistantError(
                 f"Invalid {cmd} command for {device_id}: {err}"
             )
@@ -2357,8 +2362,10 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     ) -> None:
         """Send a v2 ``set/light`` command to a Gen2+ colour light. (#66)
 
-        Like :meth:`send_command`, every failure here raises
-        :class:`HomeAssistantError`. This path has not
+        Every failure here raises :class:`HomeAssistantError`, as in
+        :meth:`send_command`, but unlike there the message includes Shelly's
+        answer as the client reports it (masked by ``_refusal_detail``).
+        This path has not
         been seen to work on a real Gen3 bulb yet; a refusal that only went
         to the log would look exactly like a bulb that ignored the command,
         and the user who has to confirm it needs to see Shelly's answer.
@@ -2438,12 +2445,13 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     ) -> HomeAssistantError:
         """Turn a failed HTTP command (not an auth refusal) into a UI error.
 
-        Built, like :meth:`_command_auth_error`, from the command, the device
-        and the kind of failure only — never from ``err``. A v1
-        ``isok: false`` answer puts Shelly's body into the error text
-        unredacted, and a server is free to echo the key it was sent; the
-        client redacts only some of its paths. So neither the message nor
-        the log line carries the error's text, only its type.
+        The UI message is built, like :meth:`_command_auth_error`, from the
+        command, the device and the kind of failure only — never from
+        ``str(err)``, whose wording is the client's to change. The log line
+        adds what a bug report needs: the HTTP status when known and
+        ``err.detail``, the client's capped, key-masked excerpt of Shelly's
+        answer (``_refusal_detail``). It is a warning, not an error: Home
+        Assistant reports the raised error itself as well.
         """
         if isinstance(err, ShellyCloudRateLimitError):
             reason = (
@@ -2454,8 +2462,14 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             reason = "Shelly Cloud could not be reached or answered with an error"
         else:
             reason = "Shelly Cloud reported an error"
-        _LOGGER.error(
-            "Command %s for %s failed (%s)", command, device_id, type(err).__name__
+        status = getattr(err, "status", None)
+        _LOGGER.warning(
+            "Command %s for %s failed (%s, HTTP %s): %s",
+            command,
+            device_id,
+            type(err).__name__,
+            status if isinstance(status, int) else "?",
+            getattr(err, "detail", None) or "no answer text",
         )
         return HomeAssistantError(
             f"The {command} command for {device_id} failed: {reason}"
