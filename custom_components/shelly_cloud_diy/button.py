@@ -1,10 +1,14 @@
 """Button platform for Shelly Cloud DIY.
 
 Provides action buttons for Shelly devices:
-- Gas Self-Test (Shelly Gas)
 - Mute Gas Alarm (Shelly Gas)
 - Unmute Gas Alarm (Shelly Gas)
 - Calibrate (Shelly BLU TRV behind a BLU Gateway Gen3, over cloud control)
+
+There is no gas Self-Test button. Earlier versions had one, but it never
+sent anything: the Shelly Cloud Control API documents no self-test command
+(only the Gen1 local API has ``/self_test``). Its leftover registry entry is
+removed at setup, see :func:`_remove_gas_self_test_leftovers`.
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -24,6 +29,9 @@ from .entities.base import ShellyBaseEntity
 from .entities.blutrv import BluTrvPartMixin, blutrv_keys
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Unique-id suffix of the removed gas Self-Test button.
+_GAS_SELF_TEST_SUFFIX = "_gas_self_test"
 
 
 async def async_setup_entry(
@@ -35,6 +43,7 @@ async def async_setup_entry(
     coordinator: ShellyCloudCoordinator = (
         hass.data[DOMAIN][entry.entry_id]
     )
+    _remove_gas_self_test_leftovers(hass, entry)
     created_entities: set[str] = set()
 
     def create_buttons(device_id: str) -> list[ButtonEntity]:
@@ -51,14 +60,6 @@ async def async_setup_entry(
         # Gas device buttons (Shelly Gas has gas_sensor in status)
         gas = status.get("gas_sensor", {})
         if gas:
-            # Self-test button
-            uid = f"{device_id}_gas_self_test"
-            if uid not in created_entities:
-                created_entities.add(uid)
-                entities.append(ShellyGasSelfTestButton(
-                    coordinator, device_id,
-                ))
-
             # Mute button
             uid = f"{device_id}_gas_mute"
             if uid not in created_entities:
@@ -114,6 +115,28 @@ async def async_setup_entry(
     )
 
 
+@callback
+def _remove_gas_self_test_leftovers(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop the registry entry of the removed gas Self-Test button.
+
+    Without this, users who had the button keep an entity that Home
+    Assistant shows as "no longer provided". Only this config entry's
+    buttons of this integration are touched.
+    """
+    ent_reg = er.async_get(hass)
+    for ent in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if (
+            ent.domain == "button"
+            and ent.platform == DOMAIN
+            and ent.unique_id.endswith(_GAS_SELF_TEST_SUFFIX)
+        ):
+            _LOGGER.info(
+                "Removing %s: the gas Self-Test button is no longer provided",
+                ent.entity_id,
+            )
+            ent_reg.async_remove(ent.entity_id)
+
+
 def _create_blutrv_buttons(
     device_id: str,
     status: dict[str, Any],
@@ -136,38 +159,6 @@ def _create_blutrv_buttons(
             ShellyBluTrvCalibrateButton(coordinator, device_id, key, display_index)
         )
     return entities
-
-
-class ShellyGasSelfTestButton(ShellyBaseEntity, ButtonEntity):
-    """Button to trigger gas sensor self-test."""
-
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:test-tube"
-
-    def __init__(
-        self,
-        coordinator: ShellyCloudCoordinator,
-        device_id: str,
-    ) -> None:
-        """Initialize the button."""
-        super().__init__(coordinator, device_id, 0)
-        self._attr_unique_id = f"{device_id}_gas_self_test"
-        self._attr_name = "Self-Test"
-
-    async def async_press(self) -> None:
-        """Trigger gas sensor self-test."""
-        _LOGGER.info("Triggering gas self-test for %s", self._device_id)
-        response = await self.coordinator.send_command(
-            device_id=self._device_id,
-            cmd="self_test",
-            channel=0,
-            action="start",
-        )
-        if response is None:
-            _LOGGER.warning(
-                "Gas self-test command got no response for %s",
-                self._device_id,
-            )
 
 
 class ShellyGasMuteButton(ShellyBaseEntity, ButtonEntity):
