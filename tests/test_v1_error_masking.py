@@ -370,3 +370,22 @@ def test_a_non_utf8_2xx_on_a_v2_command_is_success(no_refresh) -> None:
     assert asyncio.run(coord.send_command(DEVICE, "roller", 1, 40, gen2=True)) == {
         "data": {}
     }
+
+
+# ── v2 metadata answers (``_post_json`` without ``command``) ──────────
+
+
+@pytest.mark.parametrize(
+    "body",
+    [f"<html>{FAKE_KEY}</html>", NOT_UTF8],
+    ids=["not-json", "not-utf8"],
+)
+def test_a_bad_v2_metadata_answer_is_a_cloud_error(body) -> None:
+    """Callers of the background lookups catch ShellyCloudError only."""
+    api = _client(status=200, body=body)
+    with pytest.raises(ShellyCloudError) as excinfo:
+        asyncio.run(api.get_device_configs([DEVICE]))
+    err = excinfo.value
+    assert not isinstance(err, ValueError)
+    assert err.status == 200
+    _assert_key_free(err)
