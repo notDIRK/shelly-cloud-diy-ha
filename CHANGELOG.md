@@ -11,19 +11,23 @@ which has no release pages.
 
 ## Unreleased
 
-- **Removed: the Shelly Gas "Self-Test" button.** It never worked: pressing
-  it sent nothing and only wrote "Unknown command" to the log. The Shelly
-  Cloud Control API documents no gas self-test command — only the device's
-  local Gen1 API has one — so there is nothing this integration could send.
-  The leftover entity is removed automatically, so it does not linger as
-  "no longer provided". Mute Alarm and Unmute Alarm stay as they were. To
-  run a self-test, use the button on the device or the Shelly app.
+- **Removed: the three Shelly Gas buttons (Self-Test, Mute Alarm, Unmute
+  Alarm).** The Shelly Cloud Control API documents no command for any of
+  them. Self-Test never worked: pressing it sent nothing and only wrote
+  "Unknown command" to the log. Mute and Unmute sent a plain relay on/off
+  command to the gas sensor; what that does on a gas device is not
+  documented, and it might switch an attached gas valve instead of the
+  alarm — not something to guess about on a safety device. The leftover
+  entities are removed automatically, so they do not linger as "no longer
+  provided". The gas readings (alarm, state, concentration) stay. To mute
+  the alarm or run a self-test, use Home Assistant's own Shelly
+  integration (local connection), the button on the device or the Shelly
+  app.
 - **Fixed: a failed command now shows an error in Home Assistant.** When a
-  switch, cover, light (other than the colour lights) or gas mute/unmute
-  command failed — Shelly answered with an error, the cloud was
-  unreachable, or the 1 request per second rate limit was hit — the
-  integration only wrote it to the log, and in the UI simply nothing
-  happened. Now the action shows an error, as the colour lights already
+  switch, cover or light (other than the colour lights) command failed —
+  Shelly answered with an error, the cloud was unreachable, or the 1
+  request per second rate limit was hit — the integration only wrote it to
+  the log, and in the UI simply nothing happened. Now the action shows an error, as the colour lights already
   did. The message names the command, the device and the kind of failure;
   the log line next to it adds the HTTP status and Shelly's answer with the
   cloud key cut out.
