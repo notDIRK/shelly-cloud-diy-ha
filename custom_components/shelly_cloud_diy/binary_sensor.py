@@ -23,6 +23,7 @@ from .const import (
     is_gen2_status,
 )
 from .coordinator import ShellyCloudCoordinator, SIGNAL_NEW_DEVICE
+from .entities.account import ShellyServerMoveSuspectedSensor
 from .entities.base import ShellyBaseEntity
 from .entities.presence import PresenceZoneMixin, indexed_component_keys
 from .entities.blutrv import (
@@ -113,6 +114,10 @@ async def async_setup_entry(
         for tracked in (created_entities, reporting_created):
             for k in [k for k in tracked if k.startswith(device_id)]:
                 tracked.discard(k)
+
+    # The entry's account device (entities/account.py): one per entry,
+    # independent of which Shelly devices the cloud reports.
+    async_add_entities([ShellyServerMoveSuspectedSensor(coordinator, entry)])
 
     # Add existing devices
     entities: list[BinarySensorEntity] = []

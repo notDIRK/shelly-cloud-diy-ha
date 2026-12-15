@@ -573,17 +573,40 @@ Viertel der Geräte, die Home Assistant für einen Eintrag kennt (bei einem
 Eintrag mit zwei bis vier Geräten alle bis auf eines), **seit über einer
 Stunde** nicht mehr, obwohl die Verbindung funktioniert, erscheint unter
 Einstellungen → System → Reparaturen ein Hinweis mit dem eingetragenen Server.
-Er verschwindet von selbst, sobald sich die Geräte wieder melden.
+Mit eingeschalteter Cloud-Steuerung gibt es zusätzlich ein schnelleres Signal:
+Jedes Token der Cloud-Steuerung nennt den Server des Kontos, und weicht er vom
+eingetragenen ab, erscheint der Hinweis sofort und nennt beide. Er verschwindet
+von selbst, sobald sich die Geräte wieder melden.
 
 1. Schau nach, welche Server-Adresse dort angezeigt wird, wo du den Schlüssel
    herhast (siehe [Credentials besorgen](#credentials-besorgen)), und vergleiche
    sie mit der im Hinweis genannten (oder der beim Setup eingetragenen).
-2. Weicht sie ab, öffne Einstellungen → Geräte & Dienste → **Shelly Cloud DIY**
-   → ⋮ → **Neu konfigurieren** und trag die neue Server-Adresse zusammen mit dem
-   Schlüssel ein. Der Eintrag wird an Ort und Stelle geändert: Geräte,
-   Entitäten und deine Einstellungen daran bleiben erhalten. Füge das Konto
-   nicht ein zweites Mal hinzu — ein zweiter Eintrag neben dem alten ersetzt
-   ihn nicht.
+2. Weicht sie ab, öffne den Hinweis und wähle **Reparieren**. Der Dialog ist
+   mit dem Server vorausgefüllt, den Shelly nennt (falls Shelly einen nennt),
+   und das Schlüsselfeld kann leer bleiben, um deinen bisherigen Schlüssel zu
+   behalten — lehnt der neue Server ihn ab, trag den Schlüssel ein, den die App
+   für diesen Server anzeigt. Der Dialog fragt den neuen Server dann **einmal**
+   nach seinen Geräten und zeigt den Vergleich, etwa *bisheriger Server: 1 von
+   20 bekannten Geräten gemeldet; neuer Server: 20 von 20 (23 Geräte
+   insgesamt)*. Nur wenn der neue Server mehr deiner Geräte meldet, genügt ein
+   einfaches Bestätigen; sonst musst du „trotzdem umstellen“ ankreuzen, und
+   ohne das ändert sich nichts. Nach dem Bestätigen wird der Eintrag an Ort und
+   Stelle geändert: Geräte, Entitäten und deine Einstellungen daran bleiben
+   erhalten, der Eintrag wird neu geladen. Greift Shellys Limit von 1 Anfrage
+   pro Sekunde, sagt der Dialog das — warte eine Minute und versuch es erneut.
+   Einstellungen → Geräte & Dienste → **Shelly Cloud DIY** → ⋮ → **Neu
+   konfigurieren** stellt den Server ebenfalls um, ohne den Vergleich. Füge das
+   Konto nicht ein zweites Mal hinzu — ein zweiter Eintrag neben dem alten
+   ersetzt ihn nicht.
+
+**Sichtbar, auch wenn du den Hinweis ignorierst.** Jeder Eintrag hat ein
+Dienst-Gerät **Shelly-Cloud-Konto _\<Name des Eintrags\>_** mit zwei
+Diagnose-Entitäten: **Cloud-Server** (der Host, den dieser Eintrag abfragt) und
+**Server-Umzug vermutet** (ein Problem-Sensor, der an ist, solange eines der
+beiden Signale gilt; seine Attribute nennen den von Shelly genannten Server,
+falls bekannt, und wie viele der bekannten Geräte des Eintrags fehlen). Den
+Hinweis zu ignorieren schaltet ihn nicht ab — nimm ihn in eine Automation oder
+aufs Dashboard, wenn du eine Erinnerung willst, die sich nicht wegklicken lässt.
 
 Hast du absichtlich viele Geräte aus deinem Shelly-Konto entfernt, kann
 derselbe Hinweis erscheinen; führe dann stattdessen die Aktion **Shelly-Geräte

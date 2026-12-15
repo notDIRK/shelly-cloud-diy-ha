@@ -57,6 +57,7 @@ from .api.cloud_control import (
     ShellyCloudAuthError,
     ShellyCloudControl,
     ShellyCloudError,
+    ShellyCloudRateLimitError,
     ShellyCloudTransportError,
 )
 from .api.oauth import (
@@ -151,6 +152,95 @@ def _credentials_schema(stored_uri: str) -> vol.Schema:
     )
 
 
+def server_from_input(user_input: dict[str, Any], fallback: str) -> str:
+    """The server URI a form submitted, or ``fallback`` if it left it empty.
+
+    Shared by every form that asks for the server (re-authentication,
+    Reconfigure and the server-move repair), so all of them read the field
+    the same way. Kept as typed apart from the whitespace: the client
+    normalises scheme and trailing slash itself, and the entry stores what
+    the user entered.
+    """
+    return (user_input.get(CONF_SERVER_URI) or "").strip() or fallback
+
+
+def pair_taken_by_other_entry(
+    entries: Any, entry: ConfigEntry, server_uri: str, auth_key: str
+) -> bool:
+    """True if another of ``entries`` already polls this key on this server.
+
+    Compares the unique id AND the stored pair, for the same reason as
+    ``async_step_user``: entries from before #52 carry the bare server URI
+    as their id.
+    """
+    new_unique_id = _entry_unique_id(server_uri, auth_key)
+    for other in entries:
+        if other.entry_id == entry.entry_id:
+            continue
+        if other.unique_id == new_unique_id or (
+            _same_server(other.data.get(CONF_SERVER_URI), server_uri)
+            and other.data.get(CONF_AUTH_KEY) == auth_key
+        ):
+            return True
+    return False
+
+
+@callback
+def async_store_credentials(
+    hass: Any, entry: ConfigEntry, server_uri: str, auth_key: str
+) -> None:
+    """Point ``entry`` at a new server and/or key, then reload it.
+
+    The one write behind re-authentication, Reconfigure and the server-move
+    repair: only the two credentials change — the cloud-control token and
+    everything else in ``entry.data`` are carried over, and options,
+    devices and entities stay. The unique id embeds the server URI and a
+    digest of the key, so it is rewritten too.
+
+    The body of ``async_update_reload_and_abort``, spelled out. Newer HA logs
+    a usage report when that helper is used on an entry with an update
+    listener, asking the listener to do the reload instead — and this
+    entry's listener (``_async_options_updated``) deliberately ignores
+    ``entry.data`` writes, so a rotated OAuth token does not rebuild every
+    entity. The reload is scheduled rather than awaited, exactly as the HA
+    helper does it: it runs as its own task, so a setup that fails after the
+    credentials were saved is reported by the entry rather than turned into
+    a flow error.
+    """
+    hass.config_entries.async_update_entry(
+        entry,
+        unique_id=_entry_unique_id(server_uri, auth_key),
+        data={
+            **entry.data,
+            CONF_AUTH_KEY: auth_key,
+            CONF_SERVER_URI: server_uri,
+        },
+    )
+    hass.config_entries.async_schedule_reload(entry.entry_id)
+
+
+def _cloud_error_to_form(err: ShellyCloudError, context: str) -> dict[str, str]:
+    """The form error for a failed check of a key + server pair.
+
+    The rate limit is its own error, never "invalid key": Shelly signals its
+    1 request per second limit as HTTP 401 with a ``max_req`` body, and the
+    client already tells that apart from a refusal (ShellyCloudRateLimitError
+    is a sibling of ShellyCloudAuthError, so the order below does not
+    matter). The poll of the same account runs next to the check, so a
+    collision is possible and only means "try again in a minute".
+    """
+    if isinstance(err, ShellyCloudRateLimitError):
+        return {"base": "rate_limited"}
+    if isinstance(err, ShellyCloudAuthError):
+        return {"base": "invalid_auth"}
+    if isinstance(err, ShellyCloudTransportError):
+        return {"base": "cannot_connect"}
+    # The message and its detail are masked by the client (see
+    # ShellyCloudControl._refusal_detail), so the traceback carries no key.
+    _LOGGER.exception("Unexpected API error during %s", context)
+    return {"base": "unknown"}
+
+
 async def _async_check_credentials(
     hass: Any, server_uri: str, auth_key: str, context: str
 ) -> dict[str, str]:
@@ -163,14 +253,29 @@ async def _async_check_credentials(
     try:
         api = ShellyCloudControl(session, server_uri, auth_key)
         await api.validate()
-    except ShellyCloudAuthError:
-        return {"base": "invalid_auth"}
-    except ShellyCloudTransportError:
-        return {"base": "cannot_connect"}
-    except ShellyCloudError:
-        _LOGGER.exception("Unexpected API error during %s", context)
-        return {"base": "unknown"}
+    except ShellyCloudError as err:
+        return _cloud_error_to_form(err, context)
     return {}
+
+
+async def async_probe_account(
+    hass: Any, server_uri: str, auth_key: str, context: str
+) -> tuple[set[str] | None, dict[str, str]]:
+    """Poll one server once with a key; return ``(device ids, form errors)``.
+
+    The same single ``/device/all_status`` request the pair check makes, but
+    keeping what it answered: the server-move repair compares how many of an
+    entry's devices each server reports. ``None`` with errors when the poll
+    failed; the errors are those of ``_async_check_credentials``.
+    """
+    session = async_get_clientsession(hass)
+    try:
+        api = ShellyCloudControl(session, server_uri, auth_key)
+        data = await api.get_all_status()
+    except ShellyCloudError as err:
+        return None, _cloud_error_to_form(err, context)
+    devices = data.get("devices_status") if isinstance(data, dict) else None
+    return (set(devices) if isinstance(devices, dict) else set()), {}
 
 
 # ── Schemas ────────────────────────────────────────────────────────────
@@ -566,22 +671,13 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def _pair_taken_by_other_entry(
         self, entry: ConfigEntry, server_uri: str, auth_key: str
     ) -> bool:
-        """True if another entry already polls this key on this server.
-
-        Compares the unique id AND the stored pair, for the same reason as
-        ``async_step_user``: entries from before #52 carry the bare server
-        URI as their id.
-        """
-        new_unique_id = _entry_unique_id(server_uri, auth_key)
-        for other in self._async_current_entries(include_ignore=False):
-            if other.entry_id == entry.entry_id:
-                continue
-            if other.unique_id == new_unique_id or (
-                _same_server(other.data.get(CONF_SERVER_URI), server_uri)
-                and other.data.get(CONF_AUTH_KEY) == auth_key
-            ):
-                return True
-        return False
+        """True if another entry already polls this key on this server."""
+        return pair_taken_by_other_entry(
+            self._async_current_entries(include_ignore=False),
+            entry,
+            server_uri,
+            auth_key,
+        )
 
     def _update_reload_abort(
         self,
@@ -589,26 +685,15 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         *,
         reason: str,
         data: dict[str, Any],
-        unique_id: str | None = None,
     ) -> FlowResult:
-        """Write the entry, schedule its reload and end the flow.
+        """Write ``entry.data``, schedule the reload and end the flow.
 
-        The body of ``async_update_reload_and_abort``, spelled out. Newer HA
-        logs a usage report when that helper is used on an entry with an
-        update listener, asking the listener to do the reload instead — and
-        this entry's listener (``_async_options_updated``) deliberately
-        ignores ``entry.data`` writes, so a rotated OAuth token does not
-        rebuild every entity. The reload is scheduled rather than awaited,
-        exactly as the HA helper does it: it runs as its own task, so a setup
-        that fails after the credentials were saved is reported by the entry
-        rather than turned into a flow error.
+        For writes that leave the key and the server alone (a renewed cloud
+        sign-in); a new key or server goes through ``async_store_credentials``,
+        which also rewrites the unique id. Why the reload is spelled out
+        instead of ``async_update_reload_and_abort``: see that function.
         """
-        if unique_id is None:
-            self.hass.config_entries.async_update_entry(entry, data=data)
-        else:
-            self.hass.config_entries.async_update_entry(
-                entry, unique_id=unique_id, data=data
-            )
+        self.hass.config_entries.async_update_entry(entry, data=data)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_abort(reason=reason)
 
@@ -685,7 +770,7 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         stored_uri = entry.data[CONF_SERVER_URI]
         if user_input is not None:
             auth_key = user_input[CONF_AUTH_KEY].strip()
-            server_uri = (user_input.get(CONF_SERVER_URI) or "").strip() or stored_uri
+            server_uri = server_from_input(user_input, stored_uri)
             if not auth_key:
                 errors[CONF_AUTH_KEY] = "required"
             else:
@@ -700,16 +785,8 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     # taking over another entry's pair.
                     if self._pair_taken_by_other_entry(entry, server_uri, auth_key):
                         return self.async_abort(reason="already_configured")
-                    return self._update_reload_abort(
-                        entry,
-                        unique_id=_entry_unique_id(server_uri, auth_key),
-                        data={
-                            **entry.data,
-                            CONF_AUTH_KEY: auth_key,
-                            CONF_SERVER_URI: server_uri,
-                        },
-                        reason="reauth_successful",
-                    )
+                    async_store_credentials(self.hass, entry, server_uri, auth_key)
+                    return self.async_abort(reason="reauth_successful")
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -739,7 +816,7 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             auth_key = user_input[CONF_AUTH_KEY].strip()
-            server_uri = (user_input.get(CONF_SERVER_URI) or "").strip() or stored_uri
+            server_uri = server_from_input(user_input, stored_uri)
             if not auth_key:
                 errors[CONF_AUTH_KEY] = "required"
             else:
@@ -752,16 +829,8 @@ class ShellyCloudDiyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 # Only the two fields of this form change; the cloud-control
                 # token and everything else in ``entry.data`` are carried
                 # over.
-                return self._update_reload_abort(
-                    entry,
-                    unique_id=_entry_unique_id(server_uri, auth_key),
-                    data={
-                        **entry.data,
-                        CONF_AUTH_KEY: auth_key,
-                        CONF_SERVER_URI: server_uri,
-                    },
-                    reason="reconfigure_successful",
-                )
+                async_store_credentials(self.hass, entry, server_uri, auth_key)
+                return self.async_abort(reason="reconfigure_successful")
 
         return self.async_show_form(
             step_id="reconfigure",

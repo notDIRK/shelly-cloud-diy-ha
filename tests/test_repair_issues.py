@@ -829,11 +829,28 @@ def test_every_file_has_the_same_issue_keys() -> None:
         assert set(data["issues"]) == _EXPECTED_ISSUE_KEYS, name
 
 
+# The server-move card has a Fix flow, in both of its texts; every
+# other issue stays informational (is_fixable=False).
+_FIXABLE_ISSUE_KEYS = {"account_moved", "account_moved_reported"}
+
+
 def test_every_issue_has_title_and_description_only() -> None:
-    """No fix_flow: every issue is informational (is_fixable=False)."""
+    """No fix_flow, except on the two texts of the server-move card."""
     for name, data in _all_files().items():
         for key, issue in data["issues"].items():
-            assert set(issue) == {"title", "description"}, f"{name}:{key}"
+            expected = {"title", "description"}
+            if key in _FIXABLE_ISSUE_KEYS:
+                expected.add("fix_flow")
+            assert set(issue) == expected, f"{name}:{key}"
+
+
+def _strings(value, path: str = ""):
+    """Every string inside an issue block, with where it sits."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(v, f"{path}.{k}")
 
 
 def test_placeholders_match_between_languages_and_code() -> None:
@@ -854,7 +871,7 @@ def test_no_out_of_scope_terms() -> None:
     pattern = re.compile(r"(websocket|oauth|realtime|429)", re.IGNORECASE)
     for name, data in _all_files().items():
         for key, issue in data["issues"].items():
-            for field, value in issue.items():
+            for field, value in _strings(issue):
                 assert not pattern.search(value), f"{name}:{key}:{field}"
 
 
@@ -867,7 +884,7 @@ def test_german_glossary_discipline() -> None:
     """"abhaken" means the opposite of what we mean; "Konto" not "Account"."""
     de = _load(os.path.join("translations", "de.json"))["issues"]
     for key, issue in de.items():
-        for field, value in issue.items():
+        for field, value in _strings(issue):
             assert not re.search(r"abhak", value, re.IGNORECASE), (
                 f"{key}:{field}"
             )

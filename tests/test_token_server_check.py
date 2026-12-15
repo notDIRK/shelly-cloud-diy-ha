@@ -261,7 +261,9 @@ def test_a_token_naming_another_server_raises_the_card_at_once(reg) -> None:
         "server_uri": OLD,
     }
     assert issue.severity == "warning"
-    assert issue.is_fixable is False
+    # The card has a Fix flow, which needs the reported server.
+    assert issue.is_fixable is True
+    assert issue.data == {"reported_server": NEW}
     assert issue.is_persistent is False
 
 
@@ -384,7 +386,7 @@ def test_a_new_mismatch_takes_the_card_back_from_the_count(reg) -> None:
     _check(_entry(), _token(f"https://{NEW}"))
     _check(_entry(), _token(f"https://{OLD}"), count=True)
     _check(_entry(), _token(f"https://{NEW}"))
-    assert not reg.get().data
+    assert not (reg.get().data or {}).get("count_decides")
     _count_card(active=False)                    # healthy poll: stands aside
     assert reg.get().translation_key == REPORTED
 

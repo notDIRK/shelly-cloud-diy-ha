@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -629,6 +629,15 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._moved_since: float | None = None
         self._moved_reported = False
         self._moved_counts: tuple[int, int] | None = None
+        # ``(reported, known)`` of the entry's devices at the last successful
+        # poll, and the known ids themselves — the baseline the server-move
+        # Fix flow compares a candidate server against. Unlike
+        # ``_moved_counts`` set on every successful poll.
+        self._account_counts: tuple[int, int] | None = None
+        self._account_known: frozenset[str] = frozenset()
+        # The server the latest cloud-control token named, while it differs
+        # from the configured one (see repair_issues._note_token_server).
+        self._token_reported_server: str | None = None
         # Relay-fault bookkeeping, keyed per (device_id, channel) because a
         # 2PM can have one welded contact and one healthy one. Streaks count
         # consecutive polls where the channel reported "open, but drawing
@@ -1469,6 +1478,46 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         """
         return getattr(self, "_moved_counts", None)
 
+    @property
+    def account_device_counts(self) -> tuple[int, int] | None:
+        """``(reported, known)`` of this entry's devices at the last poll.
+
+        ``known`` is what the server-move check expects (see
+        ``account_known_ids``), ``reported`` how many of those the configured
+        server answered with. ``None`` before the first successful poll.
+        """
+        return getattr(self, "_account_counts", None)
+
+    @property
+    def account_known_device_ids(self) -> frozenset[str]:
+        """The device ids the server-move check expected at the last poll."""
+        return getattr(self, "_account_known", frozenset())
+
+    @property
+    def token_reported_server(self) -> str | None:
+        """The host the latest cloud-control token named, if not ours."""
+        return getattr(self, "_token_reported_server", None)
+
+    @callback
+    def async_set_token_reported_server(self, host: str | None) -> None:
+        """Record the latest token verdict and refresh the entities on change."""
+        if host == self.token_reported_server:
+            return
+        self._token_reported_server = host
+        self.async_update_listeners()
+
+    @property
+    def server_move_suspected(self) -> bool:
+        """True while either server-move signal holds.
+
+        The device-count verdict (matured, the same one that raises the
+        card) or a token naming another server. Independent of the repair
+        card, so ignoring the card does not silence it.
+        """
+        return bool(getattr(self, "_moved_reported", False)) or (
+            self.token_reported_server is not None
+        )
+
     def _registered_shelly_ids(self) -> set[str]:
         """Shelly ids of the enabled HA devices this entry owns.
 
@@ -1504,6 +1553,8 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         )
         missing = known - seen
         now = time.monotonic()
+        self._account_known = frozenset(known)
+        self._account_counts = (len(known) - len(missing), len(known))
 
         condition = is_account_moved_absence(missing, known)
         self._moved_counts = (len(missing), len(known)) if condition else None

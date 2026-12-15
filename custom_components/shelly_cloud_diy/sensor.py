@@ -28,6 +28,7 @@ from .const import (
     plausible_temperature,
 )
 from .coordinator import ShellyCloudCoordinator, SIGNAL_NEW_DEVICE
+from .entities.account import ShellyCloudServerSensor
 from .entities.base import ShellyBaseEntity
 from .entities.presence import PresenceZoneMixin, indexed_component_keys
 from .entities.descriptions import (
@@ -93,6 +94,10 @@ async def async_setup_entry(
         """Forget a deleted device so a later rediscovery rebuilds it."""
         for k in [k for k in created_sensors if k.startswith(device_id)]:
             created_sensors.discard(k)
+
+    # The entry's account device (entities/account.py): one per entry,
+    # independent of which Shelly devices the cloud reports.
+    async_add_entities([ShellyCloudServerSensor(coordinator, entry)])
 
     # Add existing devices
     entities: list[SensorEntity] = []
