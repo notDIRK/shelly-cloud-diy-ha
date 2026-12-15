@@ -16,6 +16,7 @@ from typing import Any
 from custom_components.shelly_cloud_diy import config_flow
 from custom_components.shelly_cloud_diy.api.cloud_control import (
     ShellyCloudAuthError,
+    ShellyCloudRateLimitError,
     ShellyCloudTransportError,
 )
 
@@ -138,6 +139,24 @@ def test_an_unreachable_server_changes_nothing(monkeypatch) -> None:
     result = _submit(flow)
 
     assert result["errors"] == {"base": "cannot_connect"}
+    assert (entry.data, entry.unique_id) == before
+    assert reloads == []
+
+
+def test_the_rate_limit_is_reported_as_such_not_as_a_bad_key(monkeypatch) -> None:
+    """Shelly signals its 1 req/s limit as HTTP 401 ``max_req``; the client
+    raises ShellyCloudRateLimitError for it. Negative control of
+    test_a_rejected_key_changes_nothing: only the error differs."""
+    entry = _Entry("e1", OLD_SERVER, KEY)
+    before = (dict(entry.data), entry.unique_id)
+    flow, _seen, reloads = _flow(
+        monkeypatch, entry,
+        error=ShellyCloudRateLimitError("max_req", status=401),
+    )
+
+    result = _submit(flow)
+
+    assert result["errors"] == {"base": "rate_limited"}
     assert (entry.data, entry.unique_id) == before
     assert reloads == []
 

@@ -542,16 +542,37 @@ symptom instead: when three quarters of the devices Home Assistant knows for
 an entry (all but one on an entry with two to four devices) have not been
 reported for **more than an hour** although the connection works,
 it raises a repair under Settings → System → Repairs that names the configured
-server. The repair clears by itself once the devices report again.
+server. With cloud control switched on there is a faster signal too: every
+cloud-control token names the account's server, and if that differs from the
+configured one the repair appears at once and names both. The repair clears by
+itself once the devices report again.
 
 1. Look up your current server address where you got the key (see
    [Getting your credentials](#getting-your-credentials)) and compare it with the
    one shown in the repair (or the one you entered during setup).
-2. If it differs, open Settings → Devices & Services → **Shelly Cloud DIY** →
-   ⋮ → **Reconfigure** and enter the new server address together with the key.
-   The entry is changed in place: devices, entities and your settings on them
-   stay. Do not add the account a second time — a second entry next to the old
-   one does not replace it.
+2. If it differs, open the repair and select **Repair**. The dialog is
+   prefilled with the server Shelly reports (if it reports one), and the key
+   field can stay empty to keep your current key — if the new server refuses
+   it, enter the key the app shows for that server. The dialog then asks the
+   new server **once** for its devices and shows the comparison, for example
+   *current server: 1 of 20 known devices reported; new server: 20 of 20
+   (23 devices in total)*. Only when the new server reports more of your
+   devices is it a plain confirm; otherwise you have to tick "switch anyway",
+   and by default nothing changes. On confirm the entry is changed in place:
+   devices, entities and your settings on them stay, and the entry reloads.
+   If Shelly's 1 request per second limit is hit, the dialog says so — wait a
+   minute and try again. Settings → Devices & Services → **Shelly Cloud DIY** →
+   ⋮ → **Reconfigure** changes the server too, without the comparison. Do not
+   add the account a second time — a second entry next to the old one does not
+   replace it.
+
+**Visible even if you ignore the repair.** Each entry has a service device
+**Shelly Cloud account _\<entry name\>_** with two diagnostic entities:
+**Cloud server** (the host this entry polls) and **Server move suspected**
+(a problem sensor that is on while either signal holds; its attributes name the
+server Shelly reports, if known, and how many of the entry's known devices are
+missing). Ignoring the repair card does not switch it off — use it in an
+automation or on a dashboard if you want a reminder that cannot be dismissed.
 
 If you removed many devices from your Shelly account on purpose, the same repair
 can appear; run the **Find Shelly devices no longer in your account** action

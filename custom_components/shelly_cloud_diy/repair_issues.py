@@ -1,32 +1,31 @@
 """Repair issues raised by the Shelly Cloud DIY polling path.
 
-**Why this module is not called ``repairs.py``:** ``repairs.py`` is a
-reserved Home Assistant platform filename. On HA 2025.1.4 — this repo's
-stated minimum — ``components/repairs/issue_handler.py`` calls
-``async_process_repairs_platforms(hass)``, which eagerly scans *every*
-loaded integration that ships a ``repairs.py`` as soon as a user clicks
-"Fix" on any integration's repair, and raises
-``HomeAssistantError("Invalid repairs platform …")`` for any module that
-does not expose ``async_create_fix_flow``. Every issue here is
-informational (``is_fixable=False``) and therefore has no fix flow, so a
-module named ``repairs.py`` would be a landmine for unrelated
-integrations on that version. Newer HA uses lazy platform loading and
-would be safe, but the two-venv test runner must pass on both. Using a
-non-reserved filename sidesteps the platform contract entirely at zero
-cost; if a real fix flow is ever wanted, add a proper ``repairs.py``
-exposing ``async_create_fix_flow`` at that point.
+**Why this module is not called ``repairs.py``:** ``repairs.py`` is Home
+Assistant's repairs *platform* file, and this integration now has
+one: ``repairs.py`` holds the Fix flow of the server-move card and nothing
+else. The registry wrappers stay here. (Historically the split existed
+because HA 2025.1 scanned every ``repairs.py`` eagerly on the first "Fix"
+click anywhere and raised for one without ``async_create_fix_flow`` — so a
+``repairs.py`` that is not a real platform is still a landmine; the one this
+integration ships exposes the function. The minimum HA is 2025.11.)
 
-All six issues are informational and non-persistent. None of them can
-be resolved by an in-process button press — a sustained rate limit, a
-device that vanished from the Shelly account, an unreachable local
-gateway, a welded relay contact, a device running hot or short of
-memory and an account Shelly moved to another cloud server (noticed
-either from the poll or from a cloud-control token naming another
-server; one card with two texts) are all resolved outside Home Assistant (the last one through the Reconfigure
-dialog, which is its own flow and not a repair) — so a confirm-only Fix
-button would lie to the user and the card would simply reappear on the
-next poll. Every condition is re-derived from live polling (or the next
-sync cycle) after a restart, so nothing needs to be persisted.
+Five of the six issues are informational (``is_fixable=False``) and
+non-persistent. A sustained rate limit, a device that vanished from the
+Shelly account, an unreachable local gateway, a welded relay contact and a
+device running hot or short of memory are all resolved outside Home
+Assistant, so a confirm-only Fix button would lie to the user and the card
+would simply reappear on the next poll.
+
+The sixth, an account Shelly moved to another cloud server (noticed either
+from the poll or from a cloud-control token naming another server; one card
+with two texts), is fixable: its Fix flow (``repairs.py``) probes the
+candidate server once, compares how many of the entry's devices each server
+reports, and only then rewrites the entry's server and key — the same write
+as the Reconfigure dialog, which stays available. It is non-persistent too.
+
+Every condition is re-derived from live polling (or the next sync cycle, or
+the next cloud-control token) after a restart, so nothing needs to be
+persisted.
 
 Issue ids are suffixed with the config entry id: the issue registry keys
 on ``(domain, issue_id)`` alone, so a second Shelly account would
@@ -160,6 +159,12 @@ TRANSLATION_ACCOUNT_MOVED_REPORTED = "account_moved_reported"
 # card now waits for the device-count check to keep it (in its own text) or
 # delete it. Stored on the issue, so it survives a reload with the card.
 _COUNT_DECIDES = "count_decides"
+
+# Issue ``data`` key of the token-reported text: the host the token named,
+# read by the Fix flow to prefill its form. Only that text carries it — a
+# hand-over (``count_decides``) drops it, because a later token named the
+# configured server, so prefilling the old claim would be wrong.
+DATA_REPORTED_SERVER = "reported_server"
 
 # What a host name may consist of, at most as long as DNS allows. A claim
 # that does not fit is not a server address — and it is remote text on its
@@ -591,7 +596,7 @@ def async_manage_account_moved_issue(
             hass,
             DOMAIN,
             iid,
-            is_fixable=False,
+            is_fixable=True,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_ACCOUNT_MOVED,
@@ -682,7 +687,7 @@ def _retire_reported_card(
             hass,
             DOMAIN,
             iid,
-            is_fixable=False,
+            is_fixable=True,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_ACCOUNT_MOVED,
@@ -701,7 +706,7 @@ def _retire_reported_card(
         DOMAIN,
         iid,
         data={_COUNT_DECIDES: 1},
-        is_fixable=False,
+        is_fixable=True,
         is_persistent=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key=TRANSLATION_ACCOUNT_MOVED_REPORTED,
@@ -740,6 +745,9 @@ def async_manage_token_server_issue(
         return
     iid = issue_id(ISSUE_ACCOUNT_MOVED, entry.entry_id)
     reported = server_host(reported_uri)
+    # The "Server move suspected" entity reads this, not the card: an
+    # ignored card must not silence it.
+    _note_token_server(hass, entry, reported if mismatch else None)
     if mismatch:
         _LOGGER.debug(
             "Shelly access token names server %s, entry is configured for %s",
@@ -750,7 +758,8 @@ def async_manage_token_server_issue(
             hass,
             DOMAIN,
             iid,
-            is_fixable=False,
+            data={DATA_REPORTED_SERVER: str(reported)},
+            is_fixable=True,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=TRANSLATION_ACCOUNT_MOVED_REPORTED,
@@ -796,6 +805,32 @@ def async_reconcile_reported_server(
         is False
     ):
         _retire_reported_card(hass, entry, issue)
+        return
+    # The card stands, so the token that raised it still speaks for the
+    # account. A reload builds a new coordinator that has not seen a token
+    # yet; teach it the claim so the diagnostic entity agrees with the card
+    # (ignored or not) until the next token decides.
+    _note_token_server(hass, entry, server_host(reported))
+
+
+@callback
+def _note_token_server(
+    hass: HomeAssistant | None, entry: ConfigEntry, host: str | None
+) -> None:
+    """Hand the latest token verdict to the entry's loaded coordinator.
+
+    ``host`` is the server a token named when it differs from the
+    configured one, ``None`` when a token named the configured server. No
+    loaded coordinator (a sign-in while the entry is not set up): nothing
+    to tell — the next setup re-learns it from the card or the next token.
+    """
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return
+    coordinator = data.get(DOMAIN, {}).get(entry.entry_id)
+    setter = getattr(coordinator, "async_set_token_reported_server", None)
+    if setter is not None:
+        setter(host)
 
 
 @callback
@@ -818,6 +853,18 @@ def async_manage_history_import_issue(
     else:
         # A no-op when the id was never raised, so no existence probe.
         ir.async_delete_issue(hass, DOMAIN, iid)
+
+
+def entry_id_from_issue_id(iid: str) -> str | None:
+    """The config entry an ``account_moved`` issue id belongs to.
+
+    The inverse of ``issue_id(ISSUE_ACCOUNT_MOVED, entry_id)``; ``None`` for
+    any other issue.
+    """
+    prefix = f"{ISSUE_ACCOUNT_MOVED}_"
+    if iid.startswith(prefix) and len(iid) > len(prefix):
+        return iid[len(prefix):]
+    return None
 
 
 @callback

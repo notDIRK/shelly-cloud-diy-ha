@@ -192,8 +192,11 @@ Dazu eine WebSocket-Verbindung, ebenfalls an den eingerichteten Server, in
 werden lokal dekodiert, ohne Signaturprüfung, und nirgendwohin geschickt:
 `exp`, um zu wissen, wann erneuert wird, und `user_api_url`, der Server, den
 Shelly für dein Konto nennt. Sein Host wird mit dem eingerichteten Server
-verglichen; weichen sie ab, nennt eine Reparaturkarte beide und verweist auf
-„Neu konfigurieren“ (Nachtrag zu #71). Automatisch wird nichts geändert. Das
+verglichen; weichen sie ab, nennt eine Reparaturkarte beide und bietet
+einen Reparieren-Dialog an (Nachtrag zu #71). Automatisch wird nichts geändert:
+Der Dialog stellt erst um, wenn du bestätigst, und seine eine Anfrage, mit der
+er den neuen Server prüft, läuft über denselben Client wie alles andere
+(`api/cloud_control.py`), an den Server, den du darin eingetragen hast. Das
 Token selbst wird nie geloggt, der Server-Hostname auf Debug-Ebene schon.
 
 **Nicht ins Log und nicht in ein repr.** Die Token-Klassen überschreiben

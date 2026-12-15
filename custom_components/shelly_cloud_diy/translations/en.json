@@ -84,7 +84,8 @@
       "invalid_gateway_url": "Local gateway URL must be http(s) and must not point at localhost.",
       "required": "This field is required.",
       "unknown": "Unexpected error — see Home Assistant logs.",
-      "invalid_account": "Shelly Cloud rejected that email or password."
+      "invalid_account": "Shelly Cloud rejected that email or password.",
+      "rate_limited": "Shelly Cloud's request limit was reached (1 request per second for your account). Wait a minute and try again."
     },
     "abort": {
       "already_configured": "This cloud key is already configured.",
@@ -263,17 +264,135 @@
     },
     "account_moved": {
       "title": "Shelly Cloud has stopped reporting devices of {entry_title}",
-      "description": "Shelly Cloud is not reporting {missing} of the {known} devices of {entry_title}, although the connection to Shelly Cloud works. Their entities are unavailable.\n\nThe most likely cause is that Shelly moved your account to a different cloud server. The old server can keep accepting your cloud key while no longer reporting your devices, so no error appears anywhere else.\n\nWhat to do:\n\n1. Look up the server address shown where you get the cloud key: in the Shelly Smart Control app under Settings → Access and permissions → Get key, or in the Shelly web interface (control.shelly.cloud) under the user settings.\n2. Compare it with the server this integration uses: {server_uri}\n3. If they differ, open Settings → Devices & services → Shelly Cloud DIY → ⋮ → Reconfigure and enter the new server address together with the cloud key. Your devices, entities and settings stay as they are.\n\nIf the missing devices are Shelly BLU devices, first check that the mains-powered Shelly bridging them is online: BLU devices only appear in Shelly Cloud while their gateway bridges them.\n\nIf you removed many devices from your Shelly account on purpose, this is not a server move: run the **Find Shelly devices no longer in your account** action instead (Developer tools → Actions, leave Dry run on) to see which Home Assistant devices are left over.\n\nThis message clears by itself as soon as the devices report again."
+      "description": "Shelly Cloud is not reporting {missing} of the {known} devices of {entry_title}, although the connection to Shelly Cloud works. Their entities are unavailable.\n\nThe most likely cause is that Shelly moved your account to a different cloud server. The old server can keep accepting your cloud key while no longer reporting your devices, so no error appears anywhere else.\n\nWhat to do:\n\n1. Look up the server address shown where you get the cloud key: in the Shelly Smart Control app under Settings → Access and permissions → Get key, or in the Shelly web interface (control.shelly.cloud) under the user settings.\n2. Compare it with the server this integration uses: {server_uri}\n3. If they differ, select **Repair** on this card and enter the new server address (and the cloud key shown for it, if it differs). The dialog asks the new server once, shows how many of your devices each server reports and only switches when you confirm. Your devices, entities and settings stay as they are. Settings → Devices & services → Shelly Cloud DIY → ⋮ → Reconfigure changes the server too, without that comparison.\n\nIf the missing devices are Shelly BLU devices, first check that the mains-powered Shelly bridging them is online: BLU devices only appear in Shelly Cloud while their gateway bridges them.\n\nIf you removed many devices from your Shelly account on purpose, this is not a server move: run the **Find Shelly devices no longer in your account** action instead (Developer tools → Actions, leave Dry run on) to see which Home Assistant devices are left over.\n\nThis message clears by itself as soon as the devices report again. Until then the **Server move suspected** entity of the Shelly Cloud account device stays on, even if you ignore this message.",
+      "fix_flow": {
+        "step": {
+          "server": {
+            "title": "Switch {entry_title} to another cloud server",
+            "description": "Shelly names **{reported_server}** as your account's server. This entry polls **{configured_server}**, which currently reports {current_reported} of the {known} devices known for this entry.\n\nCheck the server address in the Shelly Smart Control app (Settings → Access and permissions → Get key) or in the Shelly web interface (control.shelly.cloud, user settings). Leave the cloud key empty to keep the current one; if the new server refuses it, enter the key the app shows for that server.\n\nThe next step asks the server once for its devices. Nothing is changed before you confirm.",
+            "data": {
+              "server_uri": "Server address",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Prefilled with the server Shelly reports for your account.",
+              "auth_key": "Leave empty to keep the current key. The Shelly app shows it next to the server address."
+            }
+          },
+          "server_manual": {
+            "title": "Switch {entry_title} to another cloud server",
+            "description": "This entry polls **{configured_server}**, which currently reports {current_reported} of the {known} devices known for this entry. The most likely cause is that Shelly moved your account to a different cloud server.\n\nEnter the server address shown in the Shelly Smart Control app (Settings → Access and permissions → Get key) or in the Shelly web interface (control.shelly.cloud, user settings). Leave the cloud key empty to keep the current one; if the new server refuses it, enter the key the app shows for that server.\n\nThe next step asks the server once for its devices. Nothing is changed before you confirm.",
+            "data": {
+              "server_uri": "Server address",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Prefilled with the configured server. Replace it with the address the Shelly app shows.",
+              "auth_key": "Leave empty to keep the current key. The Shelly app shows it next to the server address."
+            }
+          },
+          "confirm": {
+            "title": "The new server reports more of your devices",
+            "description": "Current server {current_server}: {current_reported} of {known} known devices reported.\nNew server {new_server}: {new_reported} of {known} known devices reported ({total} devices in total).\n\nSubmit to switch {entry_title} to {new_server}. The entry reloads; your devices, entities and settings stay as they are."
+          },
+          "confirm_not_better": {
+            "title": "The new server does not report more of your devices",
+            "description": "Current server {current_server}: {current_reported} of {known} known devices reported.\nNew server {new_server}: {new_reported} of {known} known devices reported ({total} devices in total).\n\n**{new_server} does not report more of the devices this entry knows than the current server**, so switching would most likely not bring them back. Check the server address in the Shelly app again. (A ? means the current count is unknown because the entry is not loaded.)\n\nTick the box only if you want to switch anyway. Otherwise the current server is kept.",
+            "data": {
+              "switch_anyway": "Switch to the new server anyway"
+            }
+          }
+        },
+        "error": {
+          "invalid_auth": "This server refused the cloud key. Enter the Authorization cloud key the Shelly app shows for this server.",
+          "rate_limited": "Shelly Cloud's request limit was reached (1 request per second for your account). Wait a minute and try again.",
+          "cannot_connect": "Could not reach this server. Check the address and your internet connection.",
+          "unknown": "Unexpected error — see the Home Assistant logs.",
+          "same_server": "This is the server the entry already uses. Enter the server address the Shelly app shows, or a new cloud key."
+        },
+        "abort": {
+          "server_changed": "Server switched. The entry reloads; your devices, entities and settings stay as they are.",
+          "kept_current_server": "Nothing changed: the entry keeps its current server.",
+          "already_configured": "Another Shelly Cloud DIY entry already uses this cloud key on this server. Nothing changed.",
+          "entry_missing": "The Shelly Cloud DIY entry this message belongs to no longer exists."
+        }
+      }
     },
     "account_moved_reported": {
       "title": "Shelly Cloud reports {entry_title} on a different server",
-      "description": "The latest cloud-control token from Shelly names {reported_server} as your account's server. This entry is configured for {server_uri}.\n\nThe most likely cause is that Shelly moved your account to a different cloud server. The old server can keep accepting your cloud key while no longer reporting all of your devices, so their entities can become unavailable without an error anywhere else.\n\nWhat to do:\n\n1. Check the server address shown where you get the cloud key: in the Shelly Smart Control app under Settings → Access and permissions → Get key, or in the Shelly web interface (control.shelly.cloud) under the user settings. It should be {reported_server}.\n2. Open Settings → Devices & services → Shelly Cloud DIY → ⋮ → Reconfigure and enter that server address together with the cloud key. Your devices, entities and settings stay as they are, and both the device polling and cloud control use the new server afterwards.\n\nNothing is changed automatically. This message goes away by itself once the entry uses the server Shelly names, once a later token names the configured server again, or once cloud control is switched off. If most devices are still missing at that point, the message about missing devices takes its place."
+      "description": "The latest cloud-control token from Shelly names {reported_server} as your account's server. This entry is configured for {server_uri}.\n\nThe most likely cause is that Shelly moved your account to a different cloud server. The old server can keep accepting your cloud key while no longer reporting all of your devices, so their entities can become unavailable without an error anywhere else.\n\nWhat to do:\n\n1. Check the server address shown where you get the cloud key: in the Shelly Smart Control app under Settings → Access and permissions → Get key, or in the Shelly web interface (control.shelly.cloud) under the user settings. It should be {reported_server}.\n2. Select **Repair** on this card: the server address is prefilled with {reported_server}, and the cloud key can stay empty unless the app shows a different one for that server. The dialog asks the new server once, shows how many of your devices each server reports and only switches when you confirm. Your devices, entities and settings stay as they are, and both the device polling and cloud control use the new server afterwards. Settings → Devices & services → Shelly Cloud DIY → ⋮ → Reconfigure changes the server too, without that comparison.\n\nNothing is changed automatically. While Shelly names another server, the **Server move suspected** entity of the Shelly Cloud account device stays on, even if you ignore this message. This message goes away by itself once the entry uses the server Shelly names, once a later token names the configured server again, or once cloud control is switched off. If most devices are still missing at that point, the message about missing devices takes its place.",
+      "fix_flow": {
+        "step": {
+          "server": {
+            "title": "Switch {entry_title} to another cloud server",
+            "description": "Shelly names **{reported_server}** as your account's server. This entry polls **{configured_server}**, which currently reports {current_reported} of the {known} devices known for this entry.\n\nCheck the server address in the Shelly Smart Control app (Settings → Access and permissions → Get key) or in the Shelly web interface (control.shelly.cloud, user settings). Leave the cloud key empty to keep the current one; if the new server refuses it, enter the key the app shows for that server.\n\nThe next step asks the server once for its devices. Nothing is changed before you confirm.",
+            "data": {
+              "server_uri": "Server address",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Prefilled with the server Shelly reports for your account.",
+              "auth_key": "Leave empty to keep the current key. The Shelly app shows it next to the server address."
+            }
+          },
+          "server_manual": {
+            "title": "Switch {entry_title} to another cloud server",
+            "description": "This entry polls **{configured_server}**, which currently reports {current_reported} of the {known} devices known for this entry. The most likely cause is that Shelly moved your account to a different cloud server.\n\nEnter the server address shown in the Shelly Smart Control app (Settings → Access and permissions → Get key) or in the Shelly web interface (control.shelly.cloud, user settings). Leave the cloud key empty to keep the current one; if the new server refuses it, enter the key the app shows for that server.\n\nThe next step asks the server once for its devices. Nothing is changed before you confirm.",
+            "data": {
+              "server_uri": "Server address",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Prefilled with the configured server. Replace it with the address the Shelly app shows.",
+              "auth_key": "Leave empty to keep the current key. The Shelly app shows it next to the server address."
+            }
+          },
+          "confirm": {
+            "title": "The new server reports more of your devices",
+            "description": "Current server {current_server}: {current_reported} of {known} known devices reported.\nNew server {new_server}: {new_reported} of {known} known devices reported ({total} devices in total).\n\nSubmit to switch {entry_title} to {new_server}. The entry reloads; your devices, entities and settings stay as they are."
+          },
+          "confirm_not_better": {
+            "title": "The new server does not report more of your devices",
+            "description": "Current server {current_server}: {current_reported} of {known} known devices reported.\nNew server {new_server}: {new_reported} of {known} known devices reported ({total} devices in total).\n\n**{new_server} does not report more of the devices this entry knows than the current server**, so switching would most likely not bring them back. Check the server address in the Shelly app again. (A ? means the current count is unknown because the entry is not loaded.)\n\nTick the box only if you want to switch anyway. Otherwise the current server is kept.",
+            "data": {
+              "switch_anyway": "Switch to the new server anyway"
+            }
+          }
+        },
+        "error": {
+          "invalid_auth": "This server refused the cloud key. Enter the Authorization cloud key the Shelly app shows for this server.",
+          "rate_limited": "Shelly Cloud's request limit was reached (1 request per second for your account). Wait a minute and try again.",
+          "cannot_connect": "Could not reach this server. Check the address and your internet connection.",
+          "unknown": "Unexpected error — see the Home Assistant logs.",
+          "same_server": "This is the server the entry already uses. Enter the server address the Shelly app shows, or a new cloud key."
+        },
+        "abort": {
+          "server_changed": "Server switched. The entry reloads; your devices, entities and settings stay as they are.",
+          "kept_current_server": "Nothing changed: the entry keeps its current server.",
+          "already_configured": "Another Shelly Cloud DIY entry already uses this cloud key on this server. Nothing changed.",
+          "entry_missing": "The Shelly Cloud DIY entry this message belongs to no longer exists."
+        }
+      }
     }
   },
   "entity": {
     "binary_sensor": {
       "blutrv_calibration": {
         "name": "{valve} calibration"
+      },
+      "server_move_suspected": {
+        "name": "Server move suspected",
+        "state_attributes": {
+          "reported_server": {
+            "name": "Server Shelly reports"
+          },
+          "missing_devices": {
+            "name": "Missing devices"
+          },
+          "known_devices": {
+            "name": "Known devices"
+          }
+        }
       }
     },
     "button": {
@@ -293,7 +412,15 @@
           "dark": "Dark",
           "twilight": "Twilight"
         }
+      },
+      "cloud_server": {
+        "name": "Cloud server"
       }
+    }
+  },
+  "device": {
+    "account": {
+      "name": "Shelly Cloud account {entry_title}"
     }
   }
 }

@@ -84,7 +84,8 @@
       "invalid_gateway_url": "Die lokale Gateway-URL muss http(s) sein und darf nicht auf localhost zeigen.",
       "required": "Dieses Feld ist erforderlich.",
       "unknown": "Unerwarteter Fehler — siehe Home-Assistant-Logs.",
-      "invalid_account": "Die Shelly Cloud hat diese E-Mail oder das Passwort abgelehnt."
+      "invalid_account": "Die Shelly Cloud hat diese E-Mail oder das Passwort abgelehnt.",
+      "rate_limited": "Das Anfragelimit von Shelly Cloud ist erreicht (1 Anfrage pro Sekunde für dein Konto). Warte eine Minute und versuch es erneut."
     },
     "abort": {
       "already_configured": "Dieser Cloud-Key ist bereits eingerichtet.",
@@ -263,17 +264,135 @@
     },
     "account_moved": {
       "title": "Shelly Cloud meldet Geräte von {entry_title} nicht mehr",
-      "description": "Shelly Cloud meldet {missing} der {known} Geräte von {entry_title} nicht mehr, obwohl die Verbindung zu Shelly Cloud funktioniert. Ihre Entitäten sind nicht verfügbar.\n\nDie wahrscheinlichste Ursache: Shelly hat dein Konto auf einen anderen Cloud-Server umgezogen. Der alte Server kann deinen Cloud-Key weiter annehmen, meldet deine Geräte aber nicht mehr — deshalb erscheint sonst nirgends ein Fehler.\n\nSo gehst du vor:\n\n1. Schau nach, welche Server-Adresse dort angezeigt wird, wo du den Cloud-Key bekommst: in der Shelly-Smart-Control-App unter Einstellungen → Access and permissions → Get key, oder in der Shelly-Weboberfläche (control.shelly.cloud) in den Benutzereinstellungen.\n2. Vergleiche sie mit dem Server, den diese Integration nutzt: {server_uri}\n3. Weicht sie ab, öffne Einstellungen → Geräte & Dienste → Shelly Cloud DIY → ⋮ → Neu konfigurieren und trag die neue Server-Adresse zusammen mit dem Cloud-Key ein. Deine Geräte, Entitäten und Einstellungen bleiben erhalten.\n\nSind die fehlenden Geräte Shelly-BLU-Geräte, prüfe zuerst, ob der netzbetriebene Shelly, der sie überbrückt, online ist: BLU-Geräte erscheinen in der Shelly Cloud nur, solange ihr Gateway sie überbrückt.\n\nHast du absichtlich viele Geräte aus deinem Shelly-Konto entfernt, ist das kein Server-Umzug: Führe stattdessen die Aktion **Shelly-Geräte finden, die nicht mehr in deinem Konto sind** aus (Entwicklerwerkzeuge → Aktionen, Trockenlauf anlassen), um zu sehen, welche Home-Assistant-Geräte übrig bleiben.\n\nDie Meldung verschwindet von selbst, sobald sich die Geräte wieder melden."
+      "description": "Shelly Cloud meldet {missing} der {known} Geräte von {entry_title} nicht mehr, obwohl die Verbindung zu Shelly Cloud funktioniert. Ihre Entitäten sind nicht verfügbar.\n\nDie wahrscheinlichste Ursache: Shelly hat dein Konto auf einen anderen Cloud-Server umgezogen. Der alte Server kann deinen Cloud-Key weiter annehmen, meldet deine Geräte aber nicht mehr — deshalb erscheint sonst nirgends ein Fehler.\n\nSo gehst du vor:\n\n1. Schau nach, welche Server-Adresse dort angezeigt wird, wo du den Cloud-Key bekommst: in der Shelly-Smart-Control-App unter Einstellungen → Access and permissions → Get key, oder in der Shelly-Weboberfläche (control.shelly.cloud) in den Benutzereinstellungen.\n2. Vergleiche sie mit dem Server, den diese Integration nutzt: {server_uri}\n3. Weicht sie ab, wähle bei dieser Meldung **Reparieren** und trag die neue Server-Adresse ein (und den dort angezeigten Cloud-Key, falls er abweicht). Der Dialog fragt den neuen Server einmal ab, zeigt, wie viele deiner Geräte jeder Server meldet, und stellt erst um, wenn du bestätigst. Deine Geräte, Entitäten und Einstellungen bleiben erhalten. Einstellungen → Geräte & Dienste → Shelly Cloud DIY → ⋮ → Neu konfigurieren stellt den Server ebenfalls um, ohne diesen Vergleich.\n\nSind die fehlenden Geräte Shelly-BLU-Geräte, prüfe zuerst, ob der netzbetriebene Shelly, der sie überbrückt, online ist: BLU-Geräte erscheinen in der Shelly Cloud nur, solange ihr Gateway sie überbrückt.\n\nHast du absichtlich viele Geräte aus deinem Shelly-Konto entfernt, ist das kein Server-Umzug: Führe stattdessen die Aktion **Shelly-Geräte finden, die nicht mehr in deinem Konto sind** aus (Entwicklerwerkzeuge → Aktionen, Trockenlauf anlassen), um zu sehen, welche Home-Assistant-Geräte übrig bleiben.\n\nDie Meldung verschwindet von selbst, sobald sich die Geräte wieder melden. Bis dahin bleibt die Entität **Server-Umzug vermutet** am Gerät „Shelly-Cloud-Konto“ eingeschaltet, auch wenn du diese Meldung ignorierst.",
+      "fix_flow": {
+        "step": {
+          "server": {
+            "title": "{entry_title} auf einen anderen Cloud-Server umstellen",
+            "description": "Shelly nennt **{reported_server}** als Server deines Kontos. Dieser Eintrag fragt **{configured_server}** ab; dort werden derzeit {current_reported} der {known} Geräte gemeldet, die dieser Eintrag kennt.\n\nPrüfe die Server-Adresse in der Shelly-Smart-Control-App (Einstellungen → Access and permissions → Get key) oder in der Shelly-Weboberfläche (control.shelly.cloud, Benutzereinstellungen). Lass den Cloud-Key leer, um den bisherigen zu behalten; lehnt der neue Server ihn ab, trag den Key ein, den die App für diesen Server anzeigt.\n\nIm nächsten Schritt wird der Server einmal nach seinen Geräten gefragt. Geändert wird erst, wenn du bestätigst.",
+            "data": {
+              "server_uri": "Server-Adresse",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Vorausgefüllt mit dem Server, den Shelly für dein Konto nennt.",
+              "auth_key": "Leer lassen, um den bisherigen Key zu behalten. Die Shelly-App zeigt ihn neben der Server-Adresse."
+            }
+          },
+          "server_manual": {
+            "title": "{entry_title} auf einen anderen Cloud-Server umstellen",
+            "description": "Dieser Eintrag fragt **{configured_server}** ab; dort werden derzeit {current_reported} der {known} Geräte gemeldet, die dieser Eintrag kennt. Die wahrscheinlichste Ursache: Shelly hat dein Konto auf einen anderen Cloud-Server umgezogen.\n\nTrag die Server-Adresse ein, die die Shelly-Smart-Control-App (Einstellungen → Access and permissions → Get key) oder die Shelly-Weboberfläche (control.shelly.cloud, Benutzereinstellungen) anzeigt. Lass den Cloud-Key leer, um den bisherigen zu behalten; lehnt der neue Server ihn ab, trag den Key ein, den die App für diesen Server anzeigt.\n\nIm nächsten Schritt wird der Server einmal nach seinen Geräten gefragt. Geändert wird erst, wenn du bestätigst.",
+            "data": {
+              "server_uri": "Server-Adresse",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Vorausgefüllt mit dem eingerichteten Server. Ersetze ihn durch die Adresse, die die Shelly-App anzeigt.",
+              "auth_key": "Leer lassen, um den bisherigen Key zu behalten. Die Shelly-App zeigt ihn neben der Server-Adresse."
+            }
+          },
+          "confirm": {
+            "title": "Der neue Server meldet mehr deiner Geräte",
+            "description": "Bisheriger Server {current_server}: {current_reported} von {known} bekannten Geräten gemeldet.\nNeuer Server {new_server}: {new_reported} von {known} bekannten Geräten gemeldet ({total} Geräte insgesamt).\n\nSende ab, um {entry_title} auf {new_server} umzustellen. Der Eintrag wird neu geladen; deine Geräte, Entitäten und Einstellungen bleiben erhalten."
+          },
+          "confirm_not_better": {
+            "title": "Der neue Server meldet nicht mehr deiner Geräte",
+            "description": "Bisheriger Server {current_server}: {current_reported} von {known} bekannten Geräten gemeldet.\nNeuer Server {new_server}: {new_reported} von {known} bekannten Geräten gemeldet ({total} Geräte insgesamt).\n\n**{new_server} meldet nicht mehr der Geräte dieses Eintrags als der bisherige Server**, ein Umstellen holt sie also höchstwahrscheinlich nicht zurück. Prüfe die Server-Adresse in der Shelly-App noch einmal. (Ein ? heißt: Die bisherige Zahl ist unbekannt, weil der Eintrag nicht geladen ist.)\n\nSetz den Haken nur, wenn du trotzdem umstellen willst. Sonst bleibt der bisherige Server.",
+            "data": {
+              "switch_anyway": "Trotzdem auf den neuen Server umstellen"
+            }
+          }
+        },
+        "error": {
+          "invalid_auth": "Dieser Server hat den Cloud-Key abgelehnt. Trag den Authorization cloud key ein, den die Shelly-App für diesen Server anzeigt.",
+          "rate_limited": "Das Anfragelimit von Shelly Cloud ist erreicht (1 Anfrage pro Sekunde für dein Konto). Warte eine Minute und versuch es erneut.",
+          "cannot_connect": "Dieser Server ist nicht erreichbar. Prüfe die Adresse und deine Internetverbindung.",
+          "unknown": "Unerwarteter Fehler — siehe Home-Assistant-Protokoll.",
+          "same_server": "Diesen Server nutzt der Eintrag bereits. Trag die Server-Adresse ein, die die Shelly-App anzeigt, oder einen neuen Cloud-Key."
+        },
+        "abort": {
+          "server_changed": "Server umgestellt. Der Eintrag wird neu geladen; deine Geräte, Entitäten und Einstellungen bleiben erhalten.",
+          "kept_current_server": "Nichts geändert: Der Eintrag behält seinen bisherigen Server.",
+          "already_configured": "Ein anderer Shelly-Cloud-DIY-Eintrag nutzt diesen Cloud-Key auf diesem Server bereits. Nichts geändert.",
+          "entry_missing": "Den Shelly-Cloud-DIY-Eintrag, zu dem diese Meldung gehört, gibt es nicht mehr."
+        }
+      }
     },
     "account_moved_reported": {
       "title": "Shelly Cloud führt {entry_title} auf einem anderen Server",
-      "description": "Das neueste Token, das Shelly für die Cloud-Steuerung ausgestellt hat, nennt {reported_server} als Server deines Kontos. Dieser Eintrag ist auf {server_uri} eingerichtet.\n\nDie wahrscheinlichste Ursache: Shelly hat dein Konto auf einen anderen Cloud-Server umgezogen. Der alte Server kann deinen Cloud-Key weiter annehmen, meldet aber nicht mehr alle deine Geräte — ihre Entitäten können dann nicht verfügbar werden, ohne dass sonst irgendwo ein Fehler erscheint.\n\nSo gehst du vor:\n\n1. Prüfe die Server-Adresse, die dort angezeigt wird, wo du den Cloud-Key bekommst: in der Shelly-Smart-Control-App unter Einstellungen → Access and permissions → Get key, oder in der Shelly-Weboberfläche (control.shelly.cloud) in den Benutzereinstellungen. Dort sollte {reported_server} stehen.\n2. Öffne Einstellungen → Geräte & Dienste → Shelly Cloud DIY → ⋮ → Neu konfigurieren und trag diese Server-Adresse zusammen mit dem Cloud-Key ein. Deine Geräte, Entitäten und Einstellungen bleiben erhalten; Geräteabfrage und Cloud-Steuerung nutzen danach beide den neuen Server.\n\nAutomatisch wird nichts geändert. Die Meldung verschwindet von selbst, sobald der Eintrag den von Shelly genannten Server nutzt, ein späteres Token wieder den eingerichteten Server nennt oder die Cloud-Steuerung abgeschaltet wird. Fehlen dann noch immer die meisten Geräte, tritt die Meldung über fehlende Geräte an ihre Stelle."
+      "description": "Das neueste Token, das Shelly für die Cloud-Steuerung ausgestellt hat, nennt {reported_server} als Server deines Kontos. Dieser Eintrag ist auf {server_uri} eingerichtet.\n\nDie wahrscheinlichste Ursache: Shelly hat dein Konto auf einen anderen Cloud-Server umgezogen. Der alte Server kann deinen Cloud-Key weiter annehmen, meldet aber nicht mehr alle deine Geräte — ihre Entitäten können dann nicht verfügbar werden, ohne dass sonst irgendwo ein Fehler erscheint.\n\nSo gehst du vor:\n\n1. Prüfe die Server-Adresse, die dort angezeigt wird, wo du den Cloud-Key bekommst: in der Shelly-Smart-Control-App unter Einstellungen → Access and permissions → Get key, oder in der Shelly-Weboberfläche (control.shelly.cloud) in den Benutzereinstellungen. Dort sollte {reported_server} stehen.\n2. Wähle bei dieser Meldung **Reparieren**: Die Server-Adresse ist mit {reported_server} vorausgefüllt, der Cloud-Key kann leer bleiben, sofern die App für diesen Server keinen anderen anzeigt. Der Dialog fragt den neuen Server einmal ab, zeigt, wie viele deiner Geräte jeder Server meldet, und stellt erst um, wenn du bestätigst. Deine Geräte, Entitäten und Einstellungen bleiben erhalten; Geräteabfrage und Cloud-Steuerung nutzen danach beide den neuen Server. Einstellungen → Geräte & Dienste → Shelly Cloud DIY → ⋮ → Neu konfigurieren stellt den Server ebenfalls um, ohne diesen Vergleich.\n\nAutomatisch wird nichts geändert. Solange Shelly einen anderen Server nennt, bleibt die Entität **Server-Umzug vermutet** am Gerät „Shelly-Cloud-Konto“ eingeschaltet, auch wenn du diese Meldung ignorierst. Die Meldung verschwindet von selbst, sobald der Eintrag den von Shelly genannten Server nutzt, ein späteres Token wieder den eingerichteten Server nennt oder die Cloud-Steuerung abgeschaltet wird. Fehlen dann noch immer die meisten Geräte, tritt die Meldung über fehlende Geräte an ihre Stelle.",
+      "fix_flow": {
+        "step": {
+          "server": {
+            "title": "{entry_title} auf einen anderen Cloud-Server umstellen",
+            "description": "Shelly nennt **{reported_server}** als Server deines Kontos. Dieser Eintrag fragt **{configured_server}** ab; dort werden derzeit {current_reported} der {known} Geräte gemeldet, die dieser Eintrag kennt.\n\nPrüfe die Server-Adresse in der Shelly-Smart-Control-App (Einstellungen → Access and permissions → Get key) oder in der Shelly-Weboberfläche (control.shelly.cloud, Benutzereinstellungen). Lass den Cloud-Key leer, um den bisherigen zu behalten; lehnt der neue Server ihn ab, trag den Key ein, den die App für diesen Server anzeigt.\n\nIm nächsten Schritt wird der Server einmal nach seinen Geräten gefragt. Geändert wird erst, wenn du bestätigst.",
+            "data": {
+              "server_uri": "Server-Adresse",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Vorausgefüllt mit dem Server, den Shelly für dein Konto nennt.",
+              "auth_key": "Leer lassen, um den bisherigen Key zu behalten. Die Shelly-App zeigt ihn neben der Server-Adresse."
+            }
+          },
+          "server_manual": {
+            "title": "{entry_title} auf einen anderen Cloud-Server umstellen",
+            "description": "Dieser Eintrag fragt **{configured_server}** ab; dort werden derzeit {current_reported} der {known} Geräte gemeldet, die dieser Eintrag kennt. Die wahrscheinlichste Ursache: Shelly hat dein Konto auf einen anderen Cloud-Server umgezogen.\n\nTrag die Server-Adresse ein, die die Shelly-Smart-Control-App (Einstellungen → Access and permissions → Get key) oder die Shelly-Weboberfläche (control.shelly.cloud, Benutzereinstellungen) anzeigt. Lass den Cloud-Key leer, um den bisherigen zu behalten; lehnt der neue Server ihn ab, trag den Key ein, den die App für diesen Server anzeigt.\n\nIm nächsten Schritt wird der Server einmal nach seinen Geräten gefragt. Geändert wird erst, wenn du bestätigst.",
+            "data": {
+              "server_uri": "Server-Adresse",
+              "auth_key": "Authorization cloud key (optional)"
+            },
+            "data_description": {
+              "server_uri": "Vorausgefüllt mit dem eingerichteten Server. Ersetze ihn durch die Adresse, die die Shelly-App anzeigt.",
+              "auth_key": "Leer lassen, um den bisherigen Key zu behalten. Die Shelly-App zeigt ihn neben der Server-Adresse."
+            }
+          },
+          "confirm": {
+            "title": "Der neue Server meldet mehr deiner Geräte",
+            "description": "Bisheriger Server {current_server}: {current_reported} von {known} bekannten Geräten gemeldet.\nNeuer Server {new_server}: {new_reported} von {known} bekannten Geräten gemeldet ({total} Geräte insgesamt).\n\nSende ab, um {entry_title} auf {new_server} umzustellen. Der Eintrag wird neu geladen; deine Geräte, Entitäten und Einstellungen bleiben erhalten."
+          },
+          "confirm_not_better": {
+            "title": "Der neue Server meldet nicht mehr deiner Geräte",
+            "description": "Bisheriger Server {current_server}: {current_reported} von {known} bekannten Geräten gemeldet.\nNeuer Server {new_server}: {new_reported} von {known} bekannten Geräten gemeldet ({total} Geräte insgesamt).\n\n**{new_server} meldet nicht mehr der Geräte dieses Eintrags als der bisherige Server**, ein Umstellen holt sie also höchstwahrscheinlich nicht zurück. Prüfe die Server-Adresse in der Shelly-App noch einmal. (Ein ? heißt: Die bisherige Zahl ist unbekannt, weil der Eintrag nicht geladen ist.)\n\nSetz den Haken nur, wenn du trotzdem umstellen willst. Sonst bleibt der bisherige Server.",
+            "data": {
+              "switch_anyway": "Trotzdem auf den neuen Server umstellen"
+            }
+          }
+        },
+        "error": {
+          "invalid_auth": "Dieser Server hat den Cloud-Key abgelehnt. Trag den Authorization cloud key ein, den die Shelly-App für diesen Server anzeigt.",
+          "rate_limited": "Das Anfragelimit von Shelly Cloud ist erreicht (1 Anfrage pro Sekunde für dein Konto). Warte eine Minute und versuch es erneut.",
+          "cannot_connect": "Dieser Server ist nicht erreichbar. Prüfe die Adresse und deine Internetverbindung.",
+          "unknown": "Unerwarteter Fehler — siehe Home-Assistant-Protokoll.",
+          "same_server": "Diesen Server nutzt der Eintrag bereits. Trag die Server-Adresse ein, die die Shelly-App anzeigt, oder einen neuen Cloud-Key."
+        },
+        "abort": {
+          "server_changed": "Server umgestellt. Der Eintrag wird neu geladen; deine Geräte, Entitäten und Einstellungen bleiben erhalten.",
+          "kept_current_server": "Nichts geändert: Der Eintrag behält seinen bisherigen Server.",
+          "already_configured": "Ein anderer Shelly-Cloud-DIY-Eintrag nutzt diesen Cloud-Key auf diesem Server bereits. Nichts geändert.",
+          "entry_missing": "Den Shelly-Cloud-DIY-Eintrag, zu dem diese Meldung gehört, gibt es nicht mehr."
+        }
+      }
     }
   },
   "entity": {
     "binary_sensor": {
       "blutrv_calibration": {
         "name": "{valve} Kalibrierung"
+      },
+      "server_move_suspected": {
+        "name": "Server-Umzug vermutet",
+        "state_attributes": {
+          "reported_server": {
+            "name": "Von Shelly genannter Server"
+          },
+          "missing_devices": {
+            "name": "Fehlende Geräte"
+          },
+          "known_devices": {
+            "name": "Bekannte Geräte"
+          }
+        }
       }
     },
     "button": {
@@ -293,7 +412,15 @@
           "dark": "Dunkel",
           "twilight": "Dämmerung"
         }
+      },
+      "cloud_server": {
+        "name": "Cloud-Server"
       }
+    }
+  },
+  "device": {
+    "account": {
+      "name": "Shelly-Cloud-Konto {entry_title}"
     }
   }
 }

@@ -162,7 +162,15 @@ def _setup_binary_sensor_platform(
     coord: ShellyCloudCoordinator, monkeypatch: Any
 ) -> tuple[list[Any], dict[str, Any]]:
     """Run the real ``binary_sensor.async_setup_entry`` and hand back the
-    entities it added plus the dispatcher callbacks it registered."""
+    entities it added plus the dispatcher callbacks it registered.
+
+    The entry's account entity (``Server move suspected``, one per entry, not
+    per Shelly device) is left out: these tests are about device entities.
+    """
+    from custom_components.shelly_cloud_diy.entities.account import (
+        ShellyServerMoveSuspectedSensor,
+    )
+
     added: list[Any] = []
     callbacks: dict[str, Any] = {}
 
@@ -177,7 +185,12 @@ def _setup_binary_sensor_platform(
 
     asyncio.run(
         binary_sensor_mod.async_setup_entry(
-            coord.hass, entry, lambda entities: added.extend(entities)
+            coord.hass,
+            entry,
+            lambda entities: added.extend(
+                e for e in entities
+                if not isinstance(e, ShellyServerMoveSuspectedSensor)
+            ),
         )
     )
     return added, callbacks

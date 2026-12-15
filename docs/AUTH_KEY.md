@@ -182,8 +182,10 @@ connection, to the configured server too, in `api/cloud_ws.py`.
 are decoded locally, without a signature check, and never sent anywhere: `exp`,
 to know when to refresh, and `user_api_url`, the server Shelly names for your
 account. Its host is compared with the configured server, and if they differ a
-repair card names both and points to Reconfigure (a follow-up to #71). Nothing
-is changed automatically. The token itself is never logged; the server host
+repair card names both and offers a Repair dialog (a follow-up to #71). Nothing
+is changed automatically: the dialog only switches after you confirm, and the
+one request it makes to check the new server goes through the same client as
+everything else (`api/cloud_control.py`), to the server you entered in it. The token itself is never logged; the server host
 name is, at debug level.
 
 **Not into the logs, not into a repr.** The token classes override `__repr__`

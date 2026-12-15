@@ -9,6 +9,34 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## Unreleased
+
+- **New: the server-move repair has a Repair button.** When Shelly moves your
+  account to another cloud server, the repair card (both of its texts — the
+  device-count one and the "Shelly reports your account on …" one) now opens
+  a dialog instead of only describing the way out. It is prefilled with the
+  server Shelly reports (if known), keeps your current cloud key unless you
+  type a new one, and asks the candidate server **once** for its devices.
+  It then shows how many of the entry's known devices each server reports —
+  e.g. "current server: 1 of 20; new server: 20 of 20 (23 in total)". Only a
+  server that reports more of them is a plain confirm; otherwise you must
+  tick "switch anyway", and by default nothing changes. On confirm the entry
+  is rewritten exactly like Reconfigure does it (devices, entities and
+  options stay), reloaded, and the card is closed. A refused key asks for the
+  key the app shows for that server; Shelly's 1 request per second limit
+  (HTTP 401 `max_req`) is reported as such, not as a wrong key. Whether the
+  old key also works on the new server is not known, so the dialog simply
+  tries it first.
+- **New: a "Shelly Cloud account" device per entry with two diagnostic
+  entities**, **Cloud server** (the host the entry polls) and **Server move
+  suspected** (a problem sensor that is on while either server-move signal
+  holds, with the reported server and the missing/known device counts as
+  attributes). Ignoring the repair card does not switch it off — a user had
+  ignored the card and had nothing left to tell them why a newly added device
+  never appeared.
+- Reconfigure and re-authentication now also report Shelly's rate limit as
+  "try again in a minute" instead of "unexpected error".
+
 ## v0.19.1 — 2026-12-18
 
 - **Fixed: switching, dimming and cover commands failed with "Shelly Cloud

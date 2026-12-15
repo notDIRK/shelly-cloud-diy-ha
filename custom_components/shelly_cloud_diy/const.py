@@ -8,6 +8,11 @@ from homeassistant.const import Platform, UnitOfTemperature
 
 DOMAIN = "shelly_cloud_diy"
 
+# Identifier namespace of the per-entry "Shelly Cloud account" service device
+# (entities/account.py). Not DOMAIN on purpose: every device walk in this
+# integration reads ``(DOMAIN, <id>)`` as a Shelly device id.
+ACCOUNT_DEVICE_DOMAIN = f"{DOMAIN}_account"
+
 # ── Config entry keys ──────────────────────────────────────────────
 
 CONF_AUTH_KEY = "auth_key"
