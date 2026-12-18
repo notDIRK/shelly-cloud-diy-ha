@@ -260,7 +260,22 @@ def _config_diagnostics(
         "cloud_control": _cloud_control_diagnostics(options, coordinator),
         "last_auth_failure": _auth_failure_diagnostics(coordinator),
         "devices": devices,
+        "device_id_store": _device_id_store_diagnostics(coordinator),
     }
+
+
+def _device_id_store_diagnostics(coordinator: Any | None) -> dict[str, Any] | None:
+    """Size and make-up of the entry's device-id inventory, or None.
+
+    Counts only. The ids are MACs and ``XB…`` ids; this file is pasted into
+    public issues, and none of these numbers needs an id to be useful.
+    ``in_snapshot_not_stored`` should always be 0 after a poll — anything
+    else means the inventory is not being fed.
+    """
+    store = getattr(coordinator, "device_id_store", None) if coordinator else None
+    if store is None:
+        return None
+    return store.diagnostics(set(getattr(coordinator, "devices", {}) or {}))
 
 
 async def async_get_config_entry_diagnostics(

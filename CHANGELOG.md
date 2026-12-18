@@ -9,6 +9,29 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## Unreleased
+
+- **New: the integration now remembers every device id it has seen, per
+  account.** Shelly marks the v1 Cloud API as deprecated, and its
+  `/device/all_status` is the only documented way to learn an account's
+  device ids — the v2 API only answers for ids you already know. If it goes
+  away, the integration still needs that list, so from now on each
+  successful poll writes the ids it reports (with model code, generation
+  and first/last seen) to a small file in Home Assistant's `.storage`
+  folder (`shelly_cloud_diy.device_ids.<entry id>`). Devices Home Assistant
+  already knows for the entry, and your device selection, are added too.
+  It costs **no extra request**; the file is written with a delay and at
+  most about once an hour while nothing changes. Nothing uses the list yet,
+  so nothing changes for you today.
+- A device missing from one poll stays in the list (Shelly's answer leaves
+  devices out now and then). It is removed when you delete the device in
+  Home Assistant or when `detect_orphans` removes it after its account
+  check; after that only Shelly reporting it again brings it back. The file
+  is deleted when you remove the integration entry.
+- Config-entry diagnostics show the size of the list and a few counts (how
+  many were seen by the poll, how many only came from Home Assistant, by
+  generation). No device ids.
+
 ## v0.20.0 — 2026-12-18
 
 - **Includes the command fix of v0.19.1 (#79, #80).** v0.19.1 could not be

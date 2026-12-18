@@ -80,6 +80,7 @@ from .device_health import (
     finding_key,
     health_verdict,
 )
+from .device_id_store import DeviceIdStore
 from .relay_fault import (
     iter_relay_readings,
     relay_clear_verdict,
@@ -677,6 +678,12 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._ownership_unresolved: set[str] = set()
         self._ownership_task: asyncio.Task | None = None
 
+        # Persistent inventory of every device id this entry has seen (see
+        # ``device_id_store``). Attached by ``async_setup_entry`` after it
+        # loaded the file; fed by every successful poll, read by nothing
+        # but diagnostics yet.
+        self.device_id_store: DeviceIdStore | None = None
+
     # ── Offline detection bookkeeping ─────────────────────────────────
 
     def _base_window_s(self, status: dict[str, Any]) -> float:
@@ -1129,6 +1136,12 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 f"Unexpected devices_status shape: {type(devices_status)}"
             )
 
+        # Remember every id the account reported — the UNFILTERED answer,
+        # whatever the user selected — so a later poll that cannot list the
+        # account still knows what to ask for. In-memory merge plus at most a
+        # delayed file write; never a request.
+        self._merge_device_id_store(devices_status)
+
         new_devices: dict[str, dict[str, Any]] = {}
         now = time.monotonic()
         for device_id, status in devices_status.items():
@@ -1270,6 +1283,19 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._evaluate_device_health(now)
 
         return new_devices
+
+    def _merge_device_id_store(self, devices_status: dict[str, Any]) -> None:
+        """Feed the device-id inventory; it must never cost a poll."""
+        store = getattr(self, "device_id_store", None)
+        if store is None:
+            return
+        try:
+            added = store.merge_poll(devices_status)
+        except Exception:  # noqa: BLE001 — bookkeeping, not the poll's job
+            _LOGGER.exception("Device-id inventory: merge failed; poll unaffected")
+            return
+        if added:
+            _LOGGER.debug("Device-id inventory: %d new id(s) stored", added)
 
     # ── Repair-issue evaluation ───────────────────────────────────────
 

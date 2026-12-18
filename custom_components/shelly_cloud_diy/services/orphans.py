@@ -40,6 +40,7 @@ from ..const import (
     ORPHAN_FLOOR_ABS,
     ORPHAN_FLOOR_FRAC,
 )
+from ..device_id_store import forget_device_ids
 from ..services.replace_device import _shelly_id
 from ..utils.registry import device_config_entry_ids, iter_devices
 from .orphans_core import (
@@ -351,11 +352,15 @@ async def async_handle_detect_orphans(
             dev_reg.async_update_device(
                 device.id, remove_config_entry_id=entry.entry_id
             )
+            # 3. Out of the entry's device-id inventory as well: the account
+            #    check just said the device is gone, so a later poll must
+            #    not keep asking for it. Only a poll sighting brings it back.
+            forget_device_ids(hass, entry.entry_id, [shelly_id])
             removed.append(view)
             if pe["enabled_ids"] is not None:
                 stripped.add(cloud_id)
 
-        # 3. Strip removed ids from the curated list once (its options update
+        # 4. Strip removed ids from the curated list once (its options update
         #    reloads the entry). Create-all mode needs no strip and no reload.
         if pe["enabled_ids"] is not None and stripped:
             opts = dict(entry.options)

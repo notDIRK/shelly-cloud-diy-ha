@@ -45,6 +45,13 @@ from .const import (
     SIGNAL_DEVICE_REMOVED,
 )
 from .coordinator import ShellyCloudCoordinator
+from .device_id_store import (
+    SOURCE_REGISTRY,
+    SOURCE_SELECTION,
+    DeviceIdStore,
+    async_remove_store,
+    forget_device_ids,
+)
 from .repair_issues import (
     async_clear_entry_issues,
     async_manage_token_server_issue,
@@ -78,8 +85,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     api = ShellyCloudControl(session, server_uri, auth_key)
 
     coordinator = ShellyCloudCoordinator(hass, entry, api)
+    # Loaded before the first poll so that poll already merges into it.
+    device_id_store = DeviceIdStore(hass, entry.entry_id)
+    await device_id_store.async_load()
+    coordinator.device_id_store = device_id_store
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = coordinator
+    # After the first poll, so a failed setup schedules no write: devices
+    # Home Assistant already knows for this entry, and the user's selection,
+    # are evidence of ids too — an installation upgraded on the day the
+    # listing is gone would otherwise start with an empty inventory.
+    _seed_device_id_store(hass, entry, device_id_store)
 
     _LOGGER.info(
         "Shelly Cloud DIY: connected to %s, %d device(s) visible",
@@ -143,6 +159,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # on-unload callbacks, so an unexpected error here would otherwise
         # strand the channel with nothing left to close it.
         await coordinator.async_disable_cloud_control()
+        await device_id_store.async_flush()
         raise
 
     # Snapshot of the options as loaded, so the update listener can tell an
@@ -173,6 +190,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if coordinator is not None:
         # Idempotent: with cloud control off there is nothing to close.
         await coordinator.async_disable_cloud_control()
+        # Write now instead of after the save delay: a delayed write still
+        # pending when the entry is then deleted would recreate the file
+        # ``async_remove_entry`` just removed.
+        store = getattr(coordinator, "device_id_store", None)
+        if store is not None:
+            await store.async_flush()
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
@@ -194,6 +217,29 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     save, reload, card returns un-ignored.
     """
     async_clear_entry_issues(hass, entry)
+    # The entry's device-id inventory goes with it.
+    await async_remove_store(hass, entry.entry_id)
+
+
+def _seed_device_id_store(
+    hass: HomeAssistant, entry: ConfigEntry, store: DeviceIdStore
+) -> None:
+    """Add this entry's registry devices and selected ids to the inventory.
+
+    Disabled devices are included: disabling hides a device in Home
+    Assistant, it does not take it out of the Shelly account.
+    """
+    dev_reg = dr.async_get(hass)
+    registry_ids = [
+        ident
+        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+        for domain, ident in device.identifiers
+        if domain == DOMAIN
+    ]
+    store.seed(registry_ids, SOURCE_REGISTRY)
+    selection = entry.options.get(CONF_ENABLED_DEVICES)
+    if isinstance(selection, list):
+        store.seed(selection, SOURCE_SELECTION)
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -444,6 +490,9 @@ async def async_remove_config_entry_device(
         return False
 
     _purge_device_entities(hass, config_entry.entry_id, device_entry.id, device_id)
+    # Removed on purpose, so it leaves the inventory too; the account
+    # reporting it again in a poll is the only way back.
+    forget_device_ids(hass, config_entry.entry_id, [device_id])
     # Tell the platforms to forget their entity bookkeeping for this device.
     # Without it they would still consider every entity "already created" and
     # a later rediscovery would silently produce nothing.
