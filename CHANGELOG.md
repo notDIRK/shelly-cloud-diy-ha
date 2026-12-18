@@ -9,7 +9,7 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## Unreleased
+## v0.19.1 — 2026-12-18
 
 - **Fixed: switching, dimming and cover commands failed with "Shelly Cloud
   refused the … command (HTTP 401) without naming a reason"**, while the
