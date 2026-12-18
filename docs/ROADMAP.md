@@ -76,7 +76,9 @@ Changes:
   exchange), add `api/cloud_control.py` (HTTP client wrapping
   `POST /device/all_status`, `POST /device/status`, `POST /device/relay/control`,
   `POST /device/light/control`, `POST /device/relay/roller/control`, all
-  authenticated via the `auth_key` form parameter).
+  authenticated via the `auth_key` form parameter). *Later: Shelly deprecated
+  the v1 control endpoints and stopped accepting the key there; since #79 all
+  commands use the v2 `set/switch`, `set/light` and `set/cover` endpoints.*
 - Rewrite `config_flow.py` — user step asks for `auth_key` + `server URI`;
   no consent step; options flow simplified accordingly.
 - Rewrite `coordinator.py` to poll `/device/all_status` at a configurable

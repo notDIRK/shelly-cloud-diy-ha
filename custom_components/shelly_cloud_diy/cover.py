@@ -178,7 +178,6 @@ class ShellyCover(ShellyBaseEntity, CoverEntity):
             cmd="roller",
             channel=self._channel,
             action="open",
-            gen2=self._is_gen2,
         )
 
     async def async_close_cover(self, **kwargs: Any) -> None:
@@ -188,7 +187,6 @@ class ShellyCover(ShellyBaseEntity, CoverEntity):
             cmd="roller",
             channel=self._channel,
             action="close",
-            gen2=self._is_gen2,
         )
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
@@ -198,7 +196,6 @@ class ShellyCover(ShellyBaseEntity, CoverEntity):
             cmd="roller",
             channel=self._channel,
             action="stop",
-            gen2=self._is_gen2,
         )
 
     async def async_set_cover_position(self, **kwargs: Any) -> None:
@@ -211,5 +208,4 @@ class ShellyCover(ShellyBaseEntity, CoverEntity):
             cmd="roller",
             channel=self._channel,
             action=int(position),
-            gen2=self._is_gen2,
         )

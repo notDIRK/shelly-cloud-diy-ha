@@ -4,7 +4,9 @@ Written and run green against the unmodified ``light.py`` first, then kept
 unchanged while the Gen2+ colour lights were added. What is pinned is what a
 user would notice: the unique ids (a change would orphan entities and their
 history), the names, the colour modes, and the exact command each action
-sends through ``send_command`` — the documented v1 light endpoint.
+sends through ``send_command``. (That went to the v1 light endpoint until
+#79; the coordinator now translates the same action to v2 ``set/light``,
+pinned in ``test_v2_control_commands.py``.)
 
 Payload shapes: Gen1 RGBW2 per the Gen1 API (``lights`` list, ``mode``,
 ``gain``, ``red``/``green``/``blue``/``white``) — the #6 shape; Gen2 ``light:N``
@@ -124,7 +126,7 @@ def test_gen1_and_gen2_brightness_lights_stay_brightness_only(monkeypatch) -> No
     assert ents[f"{GEN2_ID}_light_0"].brightness == int(50 * 255 / 100)
 
 
-def test_the_commands_go_through_the_v1_light_path_as_before(monkeypatch) -> None:
+def test_the_commands_go_through_send_command_as_before(monkeypatch) -> None:
     coord = _Coordinator({GEN1_ID: GEN1_RGBW2_COLOR, GEN2_ID: GEN2_LIGHTS})
     ents = _by_uid(build(coord, monkeypatch))
 

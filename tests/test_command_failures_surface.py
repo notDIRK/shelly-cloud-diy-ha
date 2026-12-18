@@ -60,14 +60,14 @@ class _Api:
             raise self.error
         return {}
 
-    async def relay_control(self, *_: Any, **__: Any) -> dict:
-        return await self._do("relay")
+    async def switch_set(self, *_: Any, **__: Any) -> dict:
+        return await self._do("switch")
 
-    async def light_control(self, *_: Any, **__: Any) -> dict:
+    async def cover_set(self, *_: Any, **__: Any) -> dict:
+        return await self._do("cover")
+
+    async def light_set(self, *_: Any, **__: Any) -> dict:
         return await self._do("light")
-
-    async def roller_control(self, *_: Any, gen2: bool = False, **__: Any) -> dict:
-        return await self._do("roller_v2" if gen2 else "roller_v1")
 
 
 @pytest.fixture
@@ -117,17 +117,24 @@ def _assert_key_free(err: BaseException, caplog: pytest.LogCaptureFixture) -> No
 PATHS = {
     "relay": lambda c: c.send_command(DEVICE, "relay", 0, "on"),
     "light": lambda c: c.send_command(DEVICE, "light", 0, {"on": True, "brightness": 50}),
-    "roller_v1": lambda c: c.send_command(DEVICE, "roller", 0, "open", gen2=False),
-    "roller_v2": lambda c: c.send_command(DEVICE, "roller", 1, 40, gen2=True),
+    "roller_open": lambda c: c.send_command(DEVICE, "roller", 0, "open"),
+    "roller_position": lambda c: c.send_command(DEVICE, "roller", 1, 40),
+}
+# The client method each path reaches (all v2 since #79).
+CALLS = {
+    "relay": "switch",
+    "light": "light",
+    "roller_open": "cover",
+    "roller_position": "cover",
 }
 
 ERRORS = {
     # The v1 ``isok: false`` wording: Shelly's own answer, unredacted.
     "api_error": lambda key: ShellyCloudError(
-        f"Shelly Cloud API error on /device/relay/control: {{'bad': '{key}'}}"
+        f"Shelly Cloud API error on /v2/devices/api/set/switch: {{'bad': '{key}'}}"
     ),
     "transport": lambda key: ShellyCloudTransportError(
-        f"HTTP error calling /device/relay/control: https://x/?key={key}"
+        f"HTTP error calling /v2/devices/api/set/switch: https://x/?key={key}"
     ),
     "rate_limit": lambda key: ShellyCloudRateLimitError(f"Rate limit exceeded {key}"),
 }
@@ -150,7 +157,7 @@ def test_a_failed_command_raises_without_the_key(
         asyncio.run(PATHS[path](coordinator))
 
     raised = excinfo.value
-    assert api.calls == [path]
+    assert api.calls == [CALLS[path]]
     assert DEVICE in str(raised)
     assert raised.__cause__ is None
     assert raised.__context__ is None, "the original error must not ride along"
@@ -186,7 +193,7 @@ def test_an_invalid_command_raises_and_sends_nothing(scheduled, call) -> None:
 
 def test_a_value_the_client_refuses_raises_a_home_assistant_error(scheduled) -> None:
     """The client's own range checks (``ValueError``) reach the UI too."""
-    api = _Api(ValueError("go_to_pos must be 0..100"))
+    api = _Api(ValueError("cover position must be 0..100"))
     coordinator = _coordinator(api)
     with pytest.raises(HomeAssistantError) as excinfo:
         asyncio.run(coordinator.send_command(DEVICE, "roller", 0, 150))
@@ -228,24 +235,24 @@ class _Resp:
 
 @pytest.mark.parametrize("form", KEY_FORMS, ids=["plain", "percent", "plus"])
 @pytest.mark.parametrize(
-    ("status", "gen2"),
-    # v1: HTTP 200 with ``isok: false`` — ShellyCloudError carries the body
-    # as is. v2: HTTP 400 — the client redacts, but the coordinator must not
-    # depend on that.
-    [(200, False), (400, True)],
-    ids=["v1-isok-false", "v2-http-400"],
+    "body",
+    [
+        lambda form: json.dumps({"isok": False, "errors": {"wrong_channel": f"echo {form}"}}),
+        lambda form: json.dumps({"error": f"echo {form}", "data": {"messages": [form]}}),
+    ],
+    ids=["v1-shaped", "v2-shaped"],
 )
 def test_shelly_echoing_the_key_never_reaches_the_ui_or_log(
-    scheduled, caplog, status, gen2, form
+    scheduled, caplog, body, form
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    body = json.dumps({"isok": False, "errors": {"wrong_channel": f"echo {form}"}})
-    session = SimpleNamespace(post=lambda *a, **k: _Resp(status, body))
+    text = body(form)
+    session = SimpleNamespace(post=lambda *a, **k: _Resp(400, text))
     client = ShellyCloudControl(session, "shelly-42-eu.shelly.cloud", FAKE_KEY)  # type: ignore[arg-type]
     coordinator = _coordinator(client)
 
     with pytest.raises(HomeAssistantError) as excinfo:
-        asyncio.run(coordinator.send_command(DEVICE, "roller", 0, "stop", gen2=gen2))
+        asyncio.run(coordinator.send_command(DEVICE, "roller", 0, "stop"))
 
     _assert_key_free(excinfo.value, caplog)
     assert scheduled == []
