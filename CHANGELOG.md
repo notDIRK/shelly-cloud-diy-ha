@@ -9,7 +9,7 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## Unreleased
+## v0.21.0 — 2026-12-18
 
 - **New: the integration now remembers every device id it has seen, per
   account.** Shelly marks the v1 Cloud API as deprecated, and its
