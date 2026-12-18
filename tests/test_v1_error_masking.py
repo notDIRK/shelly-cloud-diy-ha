@@ -133,7 +133,7 @@ def _isok_false(errors: Any) -> str:
 def test_an_isok_false_answer_is_masked(form) -> None:
     api = _client(body=_isok_false({"wrong_channel": f"echo {form.upper()}"}))
     with pytest.raises(ShellyCloudError) as excinfo:
-        asyncio.run(api.relay_control(DEVICE, "on"))
+        asyncio.run(api.get_device_status(DEVICE))
     err = excinfo.value
     assert not isinstance(err, ShellyCloudAuthError)
     _assert_key_free(err)
@@ -155,14 +155,14 @@ def test_an_isok_false_answer_without_errors_is_masked_too() -> None:
     """``errors or data``: the whole answer is the text when errors is empty."""
     api = _client(body=json.dumps({"isok": False, "data": {"echo": FAKE_KEY}}))
     with pytest.raises(ShellyCloudError) as excinfo:
-        asyncio.run(api.relay_control(DEVICE, "on"))
+        asyncio.run(api.get_device_status(DEVICE))
     _assert_key_free(excinfo.value)
 
 
 def test_a_long_answer_is_capped() -> None:
     api = _client(body=_isok_false({"noise": "x" * 5000}))
     with pytest.raises(ShellyCloudError) as excinfo:
-        asyncio.run(api.relay_control(DEVICE, "on"))
+        asyncio.run(api.get_device_status(DEVICE))
     assert len(str(excinfo.value)) < 600
 
 
@@ -170,7 +170,7 @@ def test_a_long_answer_is_capped() -> None:
 def test_a_non_json_answer_is_a_cloud_error(form) -> None:
     api = _client(body=f"<html>proxy error for {form}</html>")
     with pytest.raises(ShellyCloudError) as excinfo:
-        asyncio.run(api.roller_control(DEVICE, direction="stop"))
+        asyncio.run(api.get_device_status(DEVICE))
     err = excinfo.value
     assert not isinstance(err, ValueError)
     _assert_key_free(err)
@@ -180,7 +180,7 @@ def test_a_non_json_answer_is_a_cloud_error(form) -> None:
 def test_an_http_error_carries_status_and_a_masked_excerpt(form) -> None:
     api = _client(status=500, body=f'{{"error":"INTERNAL","echo":"{form}"}}')
     with pytest.raises(ShellyCloudTransportError) as excinfo:
-        asyncio.run(api.relay_control(DEVICE, "on"))
+        asyncio.run(api.get_device_status(DEVICE))
     err = excinfo.value
     assert err.status == 500
     assert "INTERNAL" in (err.detail or "")
@@ -190,7 +190,7 @@ def test_an_http_error_carries_status_and_a_masked_excerpt(form) -> None:
 def test_aiohttp_error_text_is_not_kept() -> None:
     api = _client(raises=aiohttp.ClientConnectionError(f"cannot connect {FAKE_KEY}"))
     with pytest.raises(ShellyCloudTransportError) as excinfo:
-        asyncio.run(api.relay_control(DEVICE, "on"))
+        asyncio.run(api.get_device_status(DEVICE))
     assert excinfo.value.__cause__ is None
     _assert_key_free(excinfo.value)
 
@@ -198,7 +198,7 @@ def test_aiohttp_error_text_is_not_kept() -> None:
 def test_a_good_answer_is_unchanged() -> None:
     """Negative control: only the failure paths changed."""
     api = _client(body=json.dumps({"isok": True, "data": {"ok": 1}}))
-    assert asyncio.run(api.relay_control(DEVICE, "on")) == {"ok": 1}
+    assert asyncio.run(api.get_device_status(DEVICE)) == {"ok": 1}
 
 
 # ── The poll: UpdateFailed / ConfigEntryAuthFailed ────────────────────
@@ -259,8 +259,10 @@ def _commander(api: Any) -> ShellyCloudCoordinator:
 def test_a_non_json_command_answer_is_a_cloud_error_not_an_invalid_command(
     no_refresh, caplog
 ) -> None:
+    # Since #79 commands go to v2, where any 2xx is success; a proxy's HTML
+    # page arrives with an error status.
     caplog.set_level(logging.DEBUG)
-    coord = _commander(_client(body=f"<html>{FAKE_KEY}</html>"))
+    coord = _commander(_client(status=502, body=f"<html>{FAKE_KEY}</html>"))
     with pytest.raises(HomeAssistantError) as excinfo:
         asyncio.run(coord.send_command(DEVICE, "roller", 0, "stop"))
     assert "invalid" not in str(excinfo.value).lower()
@@ -276,7 +278,7 @@ def test_a_refused_v2_cover_command_logs_status_and_shellys_code(
     body = json.dumps({"error": "BAD_REQUEST", "echo": FAKE_KEY})
     coord = _commander(_client(status=400, body=body))
     with pytest.raises(HomeAssistantError) as excinfo:
-        asyncio.run(coord.send_command(DEVICE, "roller", 1, 40, gen2=True))
+        asyncio.run(coord.send_command(DEVICE, "roller", 1, 40))
     detail_lines = [
         r.getMessage() for r in caplog.records
         if DEVICE in r.getMessage() and r.levelno <= logging.WARNING
@@ -302,7 +304,7 @@ def test_an_escaped_echo_in_an_http_500_body_is_masked(form) -> None:
     # The body as a PHP server writes it: the escape is in the raw text.
     api = _client(status=500, body='{"error":"INTERNAL","echo":"' + form + '"}')
     with pytest.raises(ShellyCloudTransportError) as excinfo:
-        asyncio.run(api.relay_control(DEVICE, "on"))
+        asyncio.run(api.get_device_status(DEVICE))
     _assert_key_free(excinfo.value)
     assert "<redacted>" in (excinfo.value.detail or "")
 
@@ -333,7 +335,7 @@ def test_an_escaped_echo_in_a_v2_refusal_stays_out_of_the_warning(
     body = '{"error":"BAD_REQUEST","echo":"' + form + '"}'
     coord = _commander(_client(status=400, body=body))
     with pytest.raises(HomeAssistantError) as excinfo:
-        asyncio.run(coord.send_command(DEVICE, "roller", 1, 40, gen2=True))
+        asyncio.run(coord.send_command(DEVICE, "roller", 1, 40))
     assert "<redacted>" in caplog.text
     _assert_key_free(excinfo.value, caplog.text)
 
@@ -344,7 +346,7 @@ NOT_UTF8 = b"\xff\xfe<html>gateway error</html>"
 
 
 def test_a_non_utf8_command_answer_is_a_cloud_error(no_refresh, caplog) -> None:
-    coord = _commander(_client(body=NOT_UTF8))
+    coord = _commander(_client(status=502, body=NOT_UTF8))
     with pytest.raises(HomeAssistantError) as excinfo:
         asyncio.run(coord.send_command(DEVICE, "roller", 0, "stop"))
     assert "invalid" not in str(excinfo.value).lower()
@@ -367,7 +369,7 @@ def test_a_non_utf8_error_body_is_still_reported(monkeypatch, status) -> None:
 def test_a_non_utf8_2xx_on_a_v2_command_is_success(no_refresh) -> None:
     """v2 commands: any 2xx is success, whatever the body (documented)."""
     coord = _commander(_client(status=200, body=NOT_UTF8))
-    assert asyncio.run(coord.send_command(DEVICE, "roller", 1, 40, gen2=True)) == {
+    assert asyncio.run(coord.send_command(DEVICE, "roller", 1, 40)) == {
         "data": {}
     }
 

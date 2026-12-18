@@ -84,7 +84,9 @@ rein und alles läuft.
   `POST /device/all_status`, `POST /device/status`,
   `POST /device/relay/control`, `POST /device/light/control`,
   `POST /device/relay/roller/control`, authentifiziert per
-  `auth_key`-Form-Parameter).
+  `auth_key`-Form-Parameter). *Später: Shelly hat die v1-Steuer-Endpunkte als
+  veraltet markiert und nimmt den Schlüssel dort nicht mehr an; seit #79 laufen
+  alle Befehle über die v2-Endpunkte `set/switch`, `set/light` und `set/cover`.*
 - `config_flow.py` neu schreiben — User-Step fragt `auth_key` + `Server-URI`
   ab; kein Consent-Step mehr; Options-Flow entsprechend vereinfacht.
 - `coordinator.py` auf Polling von `/device/all_status` umschreiben

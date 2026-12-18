@@ -9,6 +9,26 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## Unreleased
+
+- **Fixed: switching, dimming and cover commands failed with "Shelly Cloud
+  refused the … command (HTTP 401) without naming a reason"**, while the
+  readings kept updating (Fixes #79). Shelly has marked its older v1
+  "Communication" API as deprecated, and its control endpoints no longer
+  accept the Authorization cloud key. Every command — relays and plugs,
+  lights, rollers and covers, of every device generation — now goes through
+  Shelly's documented v2 control API (`set/switch`, `set/light`,
+  `set/cover`). Reading device states is unchanged.
+- When Shelly refuses a command, the error now names the reason it gave,
+  e.g. "the device is offline" or "the device has no such channel", instead
+  of a generic failure.
+- A toggle (no entity sends one today) is resolved from the last polled
+  state, because v2 has no toggle; if that state is unknown the command is
+  refused instead of guessed.
+- `docs/AUTH_KEY.md`: the key is now sent from five places (was four); the
+  three command endpoints carry it as a query parameter, as Shelly's v2
+  docs specify.
+
 ## v0.19.0 — 2026-12-14
 
 - **Breaking: the three Shelly Gas buttons are gone** (details below).

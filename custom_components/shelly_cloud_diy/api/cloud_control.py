@@ -4,19 +4,26 @@ Thin async wrapper around the documented Cloud Control API endpoints:
 
 - ``POST /device/all_status``      — snapshot of every device on the account
 - ``POST /device/status``          — snapshot of a single device
-- ``POST /device/relay/control``   — turn relay channels on/off/toggle
-- ``POST /device/light/control``   — turn / dim light channels
-- ``POST /device/relay/roller/control`` — cover / roller open/close/stop/to_pos
-- ``POST /v2/devices/api/set/cover``   — Gen2+ cover, per channel
-- ``POST /v2/devices/api/set/light``   — Gen2+ colour lights (mode, colour, white)
+- ``POST /interface/device/list``  — device names / account inventory
 - ``POST /v2/devices/api/get``     — v2 JSON endpoint for device metadata
   (settings, names); auth_key goes in the JSON body, NOT as Bearer header.
+- ``POST /v2/devices/api/set/switch`` — relays and plugs, every generation
+- ``POST /v2/devices/api/set/cover``  — rollers and covers, every generation
+- ``POST /v2/devices/api/set/light``  — lights, every generation
 
-All v1 calls authenticate via the form parameter ``auth_key`` (obtained from
-the Shelly Smart Control app under *Settings → Access and permissions*). The v2 call
-takes the same ``auth_key`` but as a JSON body field. The per-account server
-URI is passed into the client at construction time (also shown on the same
-screen in the app).
+Every device command goes through the three v2 ``set/*`` endpoints. Shelly
+marks the v1 "Communication" API (``/device/relay/control``,
+``/device/light/control``, ``/device/relay/roller/control``) as deprecated,
+and (measured 2026-12-18) its control endpoints refuse the auth_key with
+HTTP 401 ``invalid_header`` / ``invalid_token`` (#79). The v1 *read*
+endpoints above still answer and are kept as they are.
+
+The v1 calls authenticate via the form parameter ``auth_key`` (obtained from
+the Shelly Smart Control app under *Settings → Access and permissions*). The
+v2 metadata call takes the same ``auth_key`` as a JSON body field, the v2
+commands as a query parameter, where Shelly's v2 docs put it. The
+per-account server URI is passed into the client at construction time (also
+shown on the same screen in the app).
 
 Shelly documents a rate limit of **1 request per second per account**; callers
 are responsible for respecting that budget. v1 and v2 share that budget. See
@@ -47,7 +54,7 @@ Rules this module keeps, each one user-visible:
    ``entry.data``. Diagnostics downloads get attached to public bug reports.
 
 Every site that transmits the key is marked ``# CREDENTIAL:`` below, so the
-four transmissions can be enumerated by reading, not by inference.
+five transmissions can be enumerated by reading, not by inference.
 """
 from __future__ import annotations
 
@@ -134,6 +141,26 @@ def _json_or_none(text: str) -> Any:
         return None
 
 
+# The v2 control endpoints answer a refusal with ``{"error": "<CODE>", "data":
+# {"messages": [...]}}``; the documented codes are upper-case identifiers
+# (``DEVICE_OFFLINE``, ``INSTANCE_NOT_FOUND``, ``UNEXPECTED_SUBSERVICE_ERROR``,
+# …). Only a value of exactly that shape is taken as a code: it is the one
+# piece of a remote answer that reaches the UI unmasked, so free text, or
+# anything that could be a credential, must not pass. (#79)
+_V2_ERROR_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
+
+
+def _v2_error_code(text: str) -> str | None:
+    """The ``error`` code of a v2 refusal body, or ``None``."""
+    parsed = _json_or_none(text)
+    if not isinstance(parsed, dict):
+        return None
+    code = parsed.get("error")
+    if isinstance(code, str) and _V2_ERROR_CODE_RE.fullmatch(code):
+        return code
+    return None
+
+
 class ShellyCloudError(Exception):
     """Base class for all Cloud-Control-API errors raised by this client.
 
@@ -142,6 +169,11 @@ class ShellyCloudError(Exception):
     :meth:`ShellyCloudControl._refusal_detail`) when the client has one; it
     is the only piece of a remote answer an error may carry, so a consumer
     can log it as it is.
+
+    ``code`` is the error code of a v2 command refusal (``DEVICE_OFFLINE``,
+    ``DEVICE_NOT_FOUND``, …), taken from the ``error`` field of Shelly's
+    answer only when it has the shape of such a code (see
+    :func:`_v2_error_code`), so it can be shown in the UI as it is.
     """
 
     def __init__(
@@ -150,11 +182,13 @@ class ShellyCloudError(Exception):
         *,
         status: int | None = None,
         detail: str | None = None,
+        code: str | None = None,
     ) -> None:
-        """Store the status and the masked excerpt, when known."""
+        """Store the status, the masked excerpt and the error code, when known."""
         super().__init__(message)
         self.status = status
         self.detail = detail
+        self.code = code
 
 
 class ShellyCloudAuthError(ShellyCloudError):
@@ -316,7 +350,7 @@ class ShellyCloudControl:
         back off properly.
         """
         url = f"{self._base_url}{path}"
-        # CREDENTIAL (sent 1/4): form field on every v1 endpoint. Destination is
+        # CREDENTIAL (sent 1/5): form field on every v1 endpoint. Destination is
         # ``self._base_url`` — i.e. the server URI the user entered, nothing
         # else. ``payload`` must never reach a log record. (docs/AUTH_KEY.md)
         payload = {"auth_key": self._auth_key}
@@ -507,12 +541,21 @@ class ShellyCloudControl:
                         # auth_key into every log line and exception message of
                         # a refused cover command. Path, status and a key-free
                         # excerpt of Shelly's own answer are what a report needs.
-                        detail = self._refusal_detail(await response.text(errors="replace"))
+                        body_text = await response.text(errors="replace")
+                        detail = self._refusal_detail(body_text)
+                        # The v2 error code, if the answer carries one, so
+                        # the UI can say why ("device offline"). Only a
+                        # code-shaped value that masking leaves untouched.
+                        code = _v2_error_code(body_text)
+                        if code is not None and self._refusal_detail(code) != code:
+                            code = None
                         raise ShellyCloudTransportError(
-                            f"Shelly Cloud answered HTTP {response.status} on "
-                            f"{path}: {detail}",
+                            f"Shelly Cloud answered HTTP {response.status}"
+                            + (f" ({code})" if code else "")
+                            + f" on {path}: {detail}",
                             status=response.status,
                             detail=detail,
+                            code=code,
                         )
                     if command:
                         data = _json_or_none(await response.text(errors="replace"))
@@ -741,7 +784,7 @@ class ShellyCloudControl:
             if offset:
                 # Space successive requests out under the 1 req/s limit.
                 await asyncio.sleep(_RATE_LIMIT_BACKOFF_S)
-            # CREDENTIAL (sent 2/4): JSON body field. The v2 API takes the key
+            # CREDENTIAL (sent 2/5): JSON body field. The v2 API takes the key
             # in the body, not as a Bearer header. Passed explicitly here
             # rather than injected by ``_post_json`` so that every transmission
             # stays greppable. (docs/AUTH_KEY.md)
@@ -780,71 +823,38 @@ class ShellyCloudControl:
 
     # ── Command endpoints ──────────────────────────────────────────────
 
-    async def relay_control(
+    async def switch_set(
         self,
         device_id: str,
-        turn: str,
         *,
+        on: bool,
         channel: int = 0,
     ) -> dict[str, Any]:
-        """Turn a relay channel on, off, or toggle.
+        """Switch a relay / plug channel through the v2 ``set/switch`` endpoint.
+
+        Documented "for all types and generations of relays and plugs", with
+        the body ``{id, channel, on}``; success is HTTP 200 (any 2xx is taken
+        as success, see :meth:`_post_json`). v2 has no toggle: a caller that
+        wants one has to resolve it to ``on`` itself. (#79)
 
         Args:
             device_id: Shelly device id.
-            turn: ``"on"``, ``"off"``, or ``"toggle"``.
+            on: ``True`` to switch on, ``False`` to switch off.
             channel: Relay index. Defaults to 0 (the primary channel).
         """
-        if turn not in ("on", "off", "toggle"):
-            raise ValueError(f"Invalid relay turn value: {turn!r}")
-        body = await self._post(
-            "/device/relay/control",
-            {"id": device_id, "channel": channel, "turn": turn},
+        if not isinstance(on, bool):
+            raise ValueError(f"Invalid switch state: {on!r}")
+        # CREDENTIAL (sent 3/5): query parameter, as for every v2 command
+        # (see ``cover_set`` for the wart and its mitigations, and
+        # docs/AUTH_KEY.md). A refusal is reported by _post_json without the
+        # URL, so the key does not reach a log line through an error either.
+        data = await self._post_json(
+            "/v2/devices/api/set/switch",
+            {"id": device_id, "channel": channel, "on": on},
+            params={"auth_key": self._auth_key},
+            command=True,
         )
-        return body.get("data", {})
-
-    async def light_control(
-        self,
-        device_id: str,
-        *,
-        channel: int = 0,
-        turn: str | None = None,
-        brightness: int | None = None,
-        gain: int | None = None,
-        white: int | None = None,
-        temp: int | None = None,
-        red: int | None = None,
-        green: int | None = None,
-        blue: int | None = None,
-    ) -> dict[str, Any]:
-        """Control a light channel.
-
-        Only the keyword arguments that are not ``None`` are sent. At least
-        one of ``turn`` / ``brightness`` / colour or white-temp parameters
-        should be provided or the call is a no-op.
-        """
-        if turn is not None and turn not in ("on", "off", "toggle"):
-            raise ValueError(f"Invalid light turn value: {turn!r}")
-        if brightness is not None and not 0 <= brightness <= 100:
-            raise ValueError("brightness must be 0..100")
-        if gain is not None and not 0 <= gain <= 100:
-            raise ValueError("gain must be 0..100")
-
-        body = await self._post(
-            "/device/light/control",
-            {
-                "id": device_id,
-                "channel": channel,
-                "turn": turn,
-                "brightness": brightness,
-                "gain": gain,
-                "white": white,
-                "temp": temp,
-                "red": red,
-                "green": green,
-                "blue": blue,
-            },
-        )
-        return body.get("data", {})
+        return data if isinstance(data, dict) else {}
 
     async def light_set(
         self,
@@ -863,10 +873,13 @@ class ShellyCloudControl:
     ) -> dict[str, Any]:
         """Control a light through the documented v2 ``set/light`` endpoint.
 
-        Used for the Gen2+ colour light components (``rgb`` / ``rgbw`` /
-        ``cct`` / ``rgbcct``), whose colour and colour temperature the
-        deprecated v1 ``/device/light/control`` cannot switch between: v2 is
-        the only documented call with a ``mode``. Parameters and ranges as in
+        Documented "for all types and generations of lights", and the one
+        light command this client has: the Gen2+ colour light components
+        (``rgb`` / ``rgbw`` / ``cct`` / ``rgbcct``, since #66) and, since
+        #79, every other light too (Gen1 ``lights[]``, Gen2+ ``light:N``),
+        which used to go through the deprecated v1 ``/device/light/control``.
+        ``mode`` is only ever sent by the colour-light entity for ``rgbcct``;
+        the others leave the device in the mode it is in. Parameters and ranges as in
         the Cloud Control API v2 docs (Communication v2.0-beta, "Light"):
         ``mode`` is ``color`` or ``white``; ``brightness`` (0..100) and
         ``temperature`` (2700..7000 K) belong to white mode; ``red`` /
@@ -911,7 +924,7 @@ class ShellyCloudControl:
             # empty command is a caller bug, not something to send.
             raise ValueError("light_set needs at least one parameter")
 
-        # CREDENTIAL (sent 3/4): query parameter, because that is where the
+        # CREDENTIAL (sent 4/5): query parameter, because that is where the
         # v2 docs place it for every control endpoint. Same wart, same
         # mitigations and same residual as the cover command below; see
         # docs/AUTH_KEY.md. A refusal is reported by _post_json without the
@@ -924,74 +937,54 @@ class ShellyCloudControl:
         )
         return data if isinstance(data, dict) else {}
 
-    async def roller_control(
+    async def cover_set(
         self,
         device_id: str,
         *,
+        position: str | int,
         channel: int = 0,
-        direction: str | None = None,
-        go_to_pos: int | None = None,
-        gen2: bool = False,
     ) -> dict[str, Any]:
-        """Control a roller / cover channel.
+        """Drive a roller / cover channel through the v2 ``set/cover`` endpoint.
 
-        Args:
-            direction: ``"open"``, ``"close"``, or ``"stop"``.
-            go_to_pos: Target position 0..100. Mutually exclusive with
-                ``direction``; Shelly accepts whichever one is present.
-            gen2: Route through the v2 cover endpoint. The legacy Gen1 roller
-                endpoint has no working per-channel selector, so on multi-cover
-                Gen2 devices (e.g. Shelly Pro Dual Cover PM) it always drives
-                cover 0. The v2 endpoint takes a real ``channel`` field.
+        Documented "for all types and generations of rollers and covers".
+        ``position`` carries either the direction (``"open"``, ``"close"``,
+        ``"stop"``) or a target position 0..100, and ``channel`` really
+        selects the cover — the deprecated v1 roller endpoint had no working
+        per-channel selector on multi-cover Gen2 devices (e.g. Shelly Pro
+        Dual Cover PM). Since #79 the Gen1 rollers use this endpoint too.
         """
-        if direction is not None and direction not in ("open", "close", "stop"):
-            raise ValueError(f"Invalid roller direction: {direction!r}")
-        if go_to_pos is not None and not 0 <= go_to_pos <= 100:
-            raise ValueError("go_to_pos must be 0..100")
+        if isinstance(position, bool) or not isinstance(position, (str, int)):
+            raise ValueError(f"Invalid cover position: {position!r}")
+        if isinstance(position, str) and position not in ("open", "close", "stop"):
+            raise ValueError(f"Invalid cover direction: {position!r}")
+        if isinstance(position, int) and not 0 <= position <= 100:
+            raise ValueError("cover position must be 0..100")
 
-        if gen2:
-            # v2 cover endpoint: a single ``position`` field carries either the
-            # direction string or the numeric target position.
-            #
-            # CREDENTIAL (sent 4/4) — and the wart it shares with ``light_set``, documented in
-            # docs/AUTH_KEY.md: the key rides in the QUERY STRING here, not the
-            # body. The recipient is Shelly, who issued it, and the connection
-            # is HTTPS, so this is not disclosure to a third party — but URLs
-            # are typically logged more liberally and kept longer than bodies,
-            # on their servers.
-            #
-            # Measured 2026-08-11 against the live API: the endpoint accepts the
-            # key in the BODY too. No key -> 401 invalid_token; key in the body,
-            # bogus device id -> 400 no_permissions, i.e. authentication passed
-            # and only authorisation failed. So the query string is NOT required
-            # and this could move into the body.
-            #
-            # Not moved yet on purpose: nobody here owns cover hardware, so the
-            # full command path cannot be confirmed end to end, and changing
-            # working control code on inference alone to win a logging nuance on
-            # someone else's servers is a bad trade. Needs one confirmation from
-            # a user with a cover Shelly, then this becomes a two-line change.
-            position: str | int | None = (
-                direction if direction is not None else go_to_pos
-            )
-            data = await self._post_json(
-                "/v2/devices/api/set/cover",
-                {"id": device_id, "channel": channel, "position": position},
-                params={"auth_key": self._auth_key},
-                command=True,
-            )
-            return data if isinstance(data, dict) else {}
-
-        body = await self._post(
-            "/device/relay/roller/control",
-            {
-                "id": device_id,
-                "channel": channel,
-                "direction": direction,
-                "go_to_pos": go_to_pos,
-            },
+        # CREDENTIAL (sent 5/5) — and the wart it shares with ``switch_set``
+        # and ``light_set``, documented in docs/AUTH_KEY.md: the key rides in
+        # the QUERY STRING here, not the body. The recipient is Shelly, who
+        # issued it, and the connection is HTTPS, so this is not disclosure
+        # to a third party — but URLs are typically logged more liberally and
+        # kept longer than bodies, on their servers.
+        #
+        # Measured 2026-08-11 against the live API: the endpoint accepts the
+        # key in the BODY too. No key -> 401 invalid_token; key in the body,
+        # bogus device id -> 400 no_permissions, i.e. authentication passed
+        # and only authorisation failed. So the query string is NOT required
+        # and this could move into the body.
+        #
+        # Not moved yet on purpose: nobody here owns cover hardware, so the
+        # full command path cannot be confirmed end to end, and changing
+        # working control code on inference alone to win a logging nuance on
+        # someone else's servers is a bad trade. Needs one confirmation from
+        # a user with a cover Shelly, then this becomes a two-line change.
+        data = await self._post_json(
+            "/v2/devices/api/set/cover",
+            {"id": device_id, "channel": channel, "position": position},
+            params={"auth_key": self._auth_key},
+            command=True,
         )
-        return body.get("data", {})
+        return data if isinstance(data, dict) else {}
 
     # ── Validation ─────────────────────────────────────────────────────
 

@@ -1,7 +1,8 @@
 """An auth refusal on a command asks for a new key only when Shelly named it.
 
-Review finding after #66: the cover path (``send_command`` → v1
-``/device/relay/roller/control`` or v2 ``/v2/devices/api/set/cover``) raised
+Review finding after #66: the cover path (``send_command`` → then v1
+``/device/relay/roller/control`` or v2 ``/v2/devices/api/set/cover``; since
+#79 always v2 ``set/cover``) raised
 ``ConfigEntryAuthFailed`` on any auth refusal. Raised from an entity service
 call that is only an error message — Home Assistant opens the reauth flow for
 it during setup or a coordinator update, never here — so the dialog never
@@ -65,17 +66,14 @@ class _Api:
             raise self.error
         return {}
 
-    async def relay_control(self, *_: Any, **__: Any) -> dict:
-        return await self._do("relay")
+    async def switch_set(self, *_: Any, **__: Any) -> dict:
+        return await self._do("switch")
 
-    async def light_control(self, *_: Any, **__: Any) -> dict:
-        return await self._do("light")
-
-    async def roller_control(self, *_: Any, gen2: bool = False, **__: Any) -> dict:
-        return await self._do("roller_v2" if gen2 else "roller_v1")
+    async def cover_set(self, *_: Any, **__: Any) -> dict:
+        return await self._do("cover")
 
     async def light_set(self, *_: Any, **__: Any) -> dict:
-        return await self._do("set_light")
+        return await self._do("light")
 
 
 class _Flows:
@@ -163,9 +161,17 @@ def _reauth_flows(hass: _Hass) -> list[dict]:
 PATHS = {
     "relay": lambda c: c.send_command(DEVICE, "relay", 0, "on"),
     "light": lambda c: c.send_command(DEVICE, "light", 0, {"on": True, "brightness": 50}),
-    "roller_v1": lambda c: c.send_command(DEVICE, "roller", 0, "open", gen2=False),
-    "roller_v2": lambda c: c.send_command(DEVICE, "roller", 1, 40, gen2=True),
+    "roller_open": lambda c: c.send_command(DEVICE, "roller", 0, "open"),
+    "roller_position": lambda c: c.send_command(DEVICE, "roller", 1, 40),
     "set_light": lambda c: c.async_set_light(DEVICE, 0, {"on": True}),
+}
+# The client method each path reaches (all v2 since #79).
+CALLS = {
+    "relay": "switch",
+    "light": "light",
+    "roller_open": "cover",
+    "roller_position": "cover",
+    "set_light": "light",
 }
 
 
@@ -198,7 +204,7 @@ def test_only_a_refusal_naming_the_key_starts_reauth(rig, path, confirmed) -> No
 
     errors = asyncio.run(_run(coordinator, hass, PATHS[path]))
 
-    assert api.calls == [path]
+    assert api.calls == [CALLS[path]]
     assert len(errors) == 1
     raised = errors[0]
     assert isinstance(raised, HomeAssistantError)
@@ -305,7 +311,7 @@ def test_a_cover_refusal_from_shelly_reauths_only_when_it_names_the_key(
         _run(
             coordinator,
             hass,
-            lambda c: c.send_command(DEVICE, "roller", 0, "stop", gen2=gen2),
+            lambda c: c.send_command(DEVICE, "roller", 0, "stop"),
         )
     )
     assert len(errors) == 1

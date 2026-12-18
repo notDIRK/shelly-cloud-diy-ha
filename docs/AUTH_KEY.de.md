@@ -47,24 +47,25 @@ Selbst nachsehen:
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 ```
 
-Dreizehn Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder davon ist:
+Vierzehn Treffer, alle in dieser einen Datei, und es lohnt sich zu wissen, was jeder davon ist:
 
 | Was es ist | Wo |
 |---|---|
 | auf der Client-Instanz abgelegt | `ShellyCloudControl.__init__` |
-| **gesendet** — Formularfeld, v1-Endpunkte | `_post` |
+| **gesendet** — Formularfeld, v1-Lese-Endpunkte (die Abfrage) | `_post` |
 | **gesendet** — JSON-Body-Feld, v2-Metadaten | `get_device_configs` |
-| **gesendet** — Query-Parameter, v2-Farblicht | `light_set` |
-| **gesendet** — Query-Parameter, v2-Cover | `roller_control` |
+| **gesendet** — Query-Parameter, v2-Schaltbefehl | `switch_set` |
+| **gesendet** — Query-Parameter, v2-Lichtbefehl | `light_set` |
+| **gesendet** — Query-Parameter, v2-Cover-Befehl | `cover_set` |
 | **nicht gesendet** — den Schlüssel, seine URL-kodierten Formen und deren JSON-maskierte (`\/`) Varianten aus einer Fehlerantwort entfernen, bevor Diagnose, Fehlermeldung oder Logzeile sie aufbewahren (5 Treffer) | `_refusal_detail` |
 | nicht der Schlüssel — `invalid_auth_key`, Shellys Fehlercode, gesucht in einer Ablehnung (3 Treffer: Code und zwei Docstrings) | `_names_the_key`, `ShellyCloudAuthError` |
 
-Es sind also **vier** Stellen, die ihn übertragen. Jede Übertragung steht
+Es sind also **fünf** Stellen, die ihn übertragen. Jede Übertragung steht
 ausgeschrieben an der Aufrufstelle; die Hilfsmethoden hängen **nicht** still
 Zugangsdaten an. Genau das macht den `grep` oben vollständig statt bloß
 ungefähr.
 
-Alle vier senden an `self._base_url`. Dieser Wert entsteht einmalig in
+Alle fünf senden an `self._base_url`. Dieser Wert entsteht einmalig in
 `_normalise_base_url` aus der Serveradresse, die **du** bei der Einrichtung
 eingetragen hast (z. B. `shelly-42-eu.shelly.cloud`, in der App auf derselben
 Seite wie der Schlüssel). Es gibt im Code kein zweites Ziel für den Schlüssel und
@@ -89,7 +90,7 @@ Schlüssel nicht aus. Die Logzeilen, die `auth_key` überhaupt erwähnen, sind
 Meldungen *über* eine Ablehnung („auth_key rejected — skipping"), nie der Wert
 selbst. Lehnt Shelly einen Befehl ab, nennt die geloggte Fehlermeldung den
 Endpunkt, den HTTP-Status und Shellys Antwort ohne den Schlüssel — nie die
-Anfrage-Adresse, die bei den beiden Query-Parameter-Befehlen unten den Schlüssel
+Anfrage-Adresse, die bei den drei Query-Parameter-Befehlen unten den Schlüssel
 enthielte. (Bis v0.18.4 stand er bei einem abgelehnten Cover-Befehl darin;
 behoben in v0.18.5.)
 
@@ -222,10 +223,16 @@ keine Verbindung geöffnet.
 
 ## Ein Schönheitsfehler, offen gesagt
 
-Zwei der vier Übertragungen — der Gen2+-Cover-Befehl in `roller_control` und der
-Gen2+-Farblicht-Befehl in `light_set` — hängen den Schlüssel als
-**Query-Parameter** an statt ihn in den Body zu legen. Dort verlangen ihn Shellys
-v2-Docs für jeden Steuer-Endpunkt.
+Drei der fünf Übertragungen — die Gerätebefehle in `switch_set`, `light_set`
+und `cover_set` — hängen den Schlüssel als **Query-Parameter** an statt ihn in
+den Body zu legen. Dort verlangen ihn Shellys v2-Docs für jeden
+Steuer-Endpunkt.
+
+Bis v0.19.0 liefen nur der Gen2+-Cover- und der Gen2+-Farblicht-Befehl so;
+Schalter, die übrigen Lichter und Gen1-Rollläden nutzten die älteren
+v1-Steuer-Endpunkte mit dem Schlüssel als Formularfeld. Die hat Shelly als
+veraltet markiert, und Stand Dezember 2026 lehnen sie den Schlüssel ab (#79) —
+deshalb geht jetzt jeder Befehl über v2.
 
 Drei Dinge halten das klein, eines hält es auf der Liste:
 
@@ -235,8 +242,9 @@ Drei Dinge halten das klein, eines hält es auf der Liste:
   (`https://` wird automatisch ergänzt, wenn du das Schema weglässt. Wenn du bei
   der Einrichtung bewusst eine `http://`-Adresse eingetragen hast, gilt das
   nicht — und der Rest auch nicht, also tu das nicht.)
-- Es passiert nur, wenn du tatsächlich eine Beschattung fährst oder ein
-  Gen2+-Farblicht schaltest (z. B. eine Multicolor Bulb Gen3).
+- Es passiert nur, wenn du aus Home Assistant tatsächlich etwas schaltest,
+  dimmst oder fährst. Die ständig laufende Abfrage sendet den Schlüssel als
+  Formularfeld im Body.
 
 Was bleibt: URLs werden in Server-Infrastruktur typischerweise großzügiger
 protokolliert und länger aufbewahrt als Request-Bodies — auf Shellys Servern,
@@ -256,8 +264,8 @@ Logging-Nuance auf fremden Servern zu gewinnen, ist ein schlechtes Geschäft.
 **Wenn du einen Rollladen-Shelly hast und beim Testen helfen magst, sag bitte in
 einem Issue Bescheid** — mehr braucht es nicht.
 
-Der Licht-Endpunkt folgt der Dokumentation, wie sie dasteht; ob er den Schlüssel
-auch im Body annimmt, ist nicht gemessen und wird nicht geraten.
+Schalt- und Licht-Endpunkt folgen der Dokumentation, wie sie dasteht; ob sie den
+Schlüssel auch im Body annehmen, ist nicht gemessen und wird nicht geraten.
 
 ---
 
@@ -268,7 +276,7 @@ Führe das gegen den installierten Code aus
 Nichts davon führt Code von mir aus.
 
 ```bash
-# 1. Jede Stelle, die den Schlüssel benutzt — erwartet: 13 Treffer, alle in api/cloud_control.py
+# 1. Jede Stelle, die den Schlüssel benutzt — erwartet: 14 Treffer, alle in api/cloud_control.py
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 
 # 2. Jede ausgehende Anfrage der gesamten Integration

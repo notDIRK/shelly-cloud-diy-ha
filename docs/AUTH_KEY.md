@@ -45,24 +45,25 @@ Check for yourself:
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 ```
 
-Thirteen hits, all in that one file, and it is worth knowing what each one is:
+Fourteen hits, all in that one file, and it is worth knowing what each one is:
 
 | What it is | Where |
 |---|---|
 | stored on the client instance | `ShellyCloudControl.__init__` |
-| **sent** — form field, v1 endpoints | `_post` |
+| **sent** — form field, v1 read endpoints (the poll) | `_post` |
 | **sent** — JSON body field, v2 metadata | `get_device_configs` |
-| **sent** — query parameter, v2 colour light | `light_set` |
-| **sent** — query parameter, v2 cover | `roller_control` |
+| **sent** — query parameter, v2 switch command | `switch_set` |
+| **sent** — query parameter, v2 light command | `light_set` |
+| **sent** — query parameter, v2 cover command | `cover_set` |
 | **not sent** — removing the key, its URL-encoded forms and their JSON-escaped (`\/`) variants from an error answer before diagnostics, an error message or a log line keep it (5 hits) | `_refusal_detail` |
 | not the key — `invalid_auth_key`, Shelly's error code, matched in a refusal body (3 hits: code and two docstrings) | `_names_the_key`, `ShellyCloudAuthError` |
 
-So there are **four** places that transmit it. Every transmission is written
+So there are **five** places that transmit it. Every transmission is written
 out explicitly at the call site; the helper methods do not silently attach
 credentials, which is what makes the `grep` above complete rather than
 indicative.
 
-All four send to `self._base_url`. That value is built once, in
+All five send to `self._base_url`. That value is built once, in
 `_normalise_base_url`, from the server address **you** typed during setup
 (e.g. `shelly-42-eu.shelly.cloud`, shown in the app on the same screen as the
 key). There is no second destination for the key anywhere in the code, and no
@@ -86,7 +87,7 @@ print the key. The log lines that mention `auth_key` at all are messages *about*
 a rejection ("auth_key rejected — skipping"), never the value. When Shelly
 refuses a command, the error that gets logged names the endpoint, the HTTP
 status and Shelly's answer with the key cut out — never the request address,
-which for the two query-parameter commands below would contain the key. (Up to
+which for the three query-parameter commands below would contain the key. (Up to
 v0.18.4 it did contain it for a refused cover command; fixed in v0.18.5.)
 
 ```bash
@@ -209,10 +210,15 @@ no sign-in is asked for, no token is stored, and no connection is opened.
 
 ## One wart, stated plainly
 
-Two of the four transmissions — the Gen2+ cover command in `roller_control` and
-the Gen2+ colour light command in `light_set` — pass the key as a **query
-parameter** rather than in the request body. That is where Shelly's v2 docs put
-it for every control endpoint.
+Three of the five transmissions — the device commands in `switch_set`,
+`light_set` and `cover_set` — pass the key as a **query parameter** rather than
+in the request body. That is where Shelly's v2 docs put it for every control
+endpoint.
+
+Up to v0.19.0 only the Gen2+ cover and colour-light commands went this way;
+switches, the other lights and Gen1 rollers used the older v1 control
+endpoints, with the key as a form field. Shelly has deprecated those, and as of
+December 2026 they refuse the key (#79), so every command now uses v2.
 
 Three things keep this small, and one thing keeps it on the list:
 
@@ -222,8 +228,9 @@ Three things keep this small, and one thing keeps it on the list:
   (`https://` is added automatically if you leave the scheme off. If you
   deliberately typed an `http://` address at setup, this does not hold — and
   neither does any of the rest, so do not do that.)
-- It only happens when you actually operate a cover or a Gen2+ colour light
-  (e.g. a Multicolor Bulb Gen3).
+- It only happens when you actually switch, dim or move something from Home
+  Assistant. The poll, which runs all the time, sends the key as a form field
+  in the body.
 
 What remains is that URLs tend to be logged more liberally, and retained longer,
 than request bodies — on Shelly's servers, not on yours. I cannot measure that
@@ -242,8 +249,8 @@ logging nuance on someone else's servers, is a bad trade. **If you own a cover
 Shelly and are willing to test it, please say so in an issue** — that is all
 this needs.
 
-The light endpoint follows the documentation as written; whether it accepts the
-key in the body has not been measured, and will not be guessed.
+The switch and light endpoints follow the documentation as written; whether
+they accept the key in the body has not been measured, and will not be guessed.
 
 ---
 
@@ -254,7 +261,7 @@ Run these against the installed code
 them run anything I wrote.
 
 ```bash
-# 1. Every place the key is used — expect 13 hits, all in api/cloud_control.py
+# 1. Every place the key is used — expect 14 hits, all in api/cloud_control.py
 grep -rn "_auth_key" custom_components/shelly_cloud_diy/
 
 # 2. Every outbound request in the whole integration

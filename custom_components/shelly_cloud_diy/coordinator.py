@@ -333,6 +333,29 @@ REPORT_STALE_CAP_S = 7 * 24 * 3600
 # from bursting past the 1 req/s budget. (#6)
 POST_COMMAND_REFRESH_DELAY = 2.0
 
+# The colour-temperature range Shelly documents for the v2 ``set/light``
+# ``temperature`` parameter. (#79)
+_V2_LIGHT_MIN_KELVIN = 2700
+_V2_LIGHT_MAX_KELVIN = 7000
+
+# What the documented v2 command error codes mean, for the UI. A code that is
+# not listed is shown as Shelly sent it. (#79, Cloud Control API
+# "Communication v2", error responses)
+_V2_ERROR_REASONS = {
+    "DEVICE_OFFLINE": "the device is offline",
+    "DEVICE_FAILED_COMMAND": "the device did not carry out the command",
+    "DEVICE_INVALID_MODE": (
+        "the device is not in a mode that accepts this command"
+    ),
+    "DEVICE_INVALID_CHANNEL": "the device has no such channel",
+    "BAD_REQUEST": "Shelly Cloud rejected the command as malformed",
+    "DEVICE_NOT_FOUND": "Shelly Cloud does not know this device on your account",
+    "INSTANCE_NOT_FOUND": (
+        "Shelly Cloud does not know this device on your account"
+    ),
+    "UNEXPECTED_SUBSERVICE_ERROR": "Shelly Cloud had an internal error",
+}
+
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
@@ -2242,7 +2265,6 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         cmd: str,
         channel: int = 0,
         action: Any = "toggle",
-        gen2: bool = False,
     ) -> dict[str, Any]:
         """Send a device command and return a response the platforms expect.
 
@@ -2256,6 +2278,13 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         only reached the log looked exactly like a device that ignored the
         command. The platforms write their optimistic state only after this
         returns, so a raised command leaves the polled state in place.
+
+        Every command goes through Shelly's v2 control API (``set/switch``,
+        ``set/light``, ``set/cover``) for every device generation: the
+        deprecated v1 control endpoints refuse the auth_key (measured
+        2026-12-18, #79). v2 has no toggle, so a ``"toggle"`` is resolved
+        here from the last polled state (:meth:`_resolve_turn`); no platform
+        sends one today.
 
         Args:
             device_id: Shelly Cloud device id.
@@ -2290,29 +2319,28 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     raise HomeAssistantError(
                         f"Invalid relay action {action!r} for {device_id}"
                     )
-                data = await self._api.relay_control(
-                    device_id, turn, channel=channel
+                data = await self._api.switch_set(
+                    device_id,
+                    on=self._resolve_turn(device_id, cmd, channel, turn),
+                    channel=channel,
                 )
 
             elif cmd == "light":
-                kwargs = self._light_kwargs(action)
-                data = await self._api.light_control(
+                turn, kwargs = self._light_kwargs(action)
+                if turn is not None:
+                    kwargs["on"] = self._resolve_turn(device_id, cmd, channel, turn)
+                data = await self._api.light_set(
                     device_id, channel=channel, **kwargs
                 )
 
             elif cmd == "roller":
-                if isinstance(action, int):
-                    data = await self._api.roller_control(
-                        device_id, channel=channel, go_to_pos=action, gen2=gen2
-                    )
-                elif isinstance(action, str):
-                    data = await self._api.roller_control(
-                        device_id, channel=channel, direction=action, gen2=gen2
-                    )
-                else:
+                if isinstance(action, bool) or not isinstance(action, (int, str)):
                     raise HomeAssistantError(
                         f"Invalid roller action {action!r} for {device_id}"
                     )
+                data = await self._api.cover_set(
+                    device_id, position=action, channel=channel
+                )
 
             else:
                 raise HomeAssistantError(
@@ -2453,11 +2481,16 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         answer (``_refusal_detail``). It is a warning, not an error: Home
         Assistant reports the raised error itself as well.
         """
+        code = getattr(err, "code", None)
         if isinstance(err, ShellyCloudRateLimitError):
             reason = (
                 "Shelly Cloud's rate limit (1 request per second) was "
                 "reached; try again in a few seconds"
             )
+        elif isinstance(code, str) and code:
+            # A v2 refusal names its reason; the client only lets a
+            # code-shaped value through, so it can be shown as it is. (#79)
+            reason = _V2_ERROR_REASONS.get(code, f"Shelly Cloud answered {code}")
         elif isinstance(err, ShellyCloudTransportError):
             reason = "Shelly Cloud could not be reached or answered with an error"
         else:
@@ -2486,22 +2519,81 @@ class ShellyCloudCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return "off"
         return None
 
+    def _current_output(self, device_id: str, cmd: str, channel: int) -> bool | None:
+        """The last polled on/off state of a relay or light channel, if known.
+
+        Gen2+: ``switch:<ch>.output`` / ``light:<ch>.output``; Gen1:
+        ``relays[ch].ison`` / ``lights[ch].ison``. Anything that is not a
+        real bool counts as unknown.
+        """
+        status = (self.devices.get(device_id) or {}).get("status") or {}
+        if not isinstance(status, dict):
+            return None
+        gen2_key, gen1_key = (
+            ("switch", "relays") if cmd == "relay" else ("light", "lights")
+        )
+        component = status.get(f"{gen2_key}:{channel}")
+        if isinstance(component, dict):
+            value = component.get("output")
+            return value if isinstance(value, bool) else None
+        channels = status.get(gen1_key)
+        if isinstance(channels, list) and 0 <= channel < len(channels):
+            entry = channels[channel]
+            if isinstance(entry, dict):
+                value = entry.get("ison")
+                return value if isinstance(value, bool) else None
+        return None
+
+    def _resolve_turn(
+        self, device_id: str, cmd: str, channel: int, turn: str
+    ) -> bool:
+        """``"on"``/``"off"`` as a bool; ``"toggle"`` from the polled state.
+
+        Shelly's v2 ``set/switch`` / ``set/light`` take ``on: bool`` and have
+        no toggle. A toggle is therefore resolved against the last poll; when
+        that state is unknown it is refused rather than guessed. (#79)
+        """
+        if turn == "on":
+            return True
+        if turn == "off":
+            return False
+        current = self._current_output(device_id, cmd, channel)
+        if current is None:
+            raise HomeAssistantError(
+                f"Cannot toggle {cmd} channel {channel} of {device_id}: its "
+                f"current state is unknown"
+            )
+        return not current
+
     @classmethod
-    def _light_kwargs(cls, action: Any) -> dict[str, Any]:
-        """Translate a platform-supplied light action to light_control kwargs."""
+    def _light_kwargs(cls, action: Any) -> tuple[str | None, dict[str, Any]]:
+        """Translate a platform-supplied light action for ``light_set``.
+
+        Returns the turn (``"on"`` / ``"off"`` / ``"toggle"`` or ``None``)
+        and the other ``set/light`` parameters. The fields keep their v1
+        names and ranges where v2 has the same field — ``brightness`` and
+        ``gain`` 0..100, ``red`` / ``green`` / ``blue`` / ``white`` 0..255.
+        v1 ``temp`` becomes v2 ``temperature``, clamped to the documented
+        2700..7000 K (every Gen1 white range — Bulb 3000..6500, Duo
+        2700..6500 — lies inside it, so a valid Gen1 value passes as is). No
+        ``mode`` is sent: a light keeps the mode it is in. (#79)
+        """
         if isinstance(action, str):
-            turn = cls._normalise_turn(action)
-            return {"turn": turn} if turn else {}
-        if isinstance(action, dict):
-            kw: dict[str, Any] = {}
-            if "on" in action:
-                kw["turn"] = "on" if action["on"] else "off"
-            elif "turn" in action:
-                kw["turn"] = cls._normalise_turn(action["turn"])
-            for key in (
-                "brightness", "gain", "white", "temp", "red", "green", "blue"
-            ):
-                if key in action and action[key] is not None:
-                    kw[key] = action[key]
-            return kw
-        return {}
+            return cls._normalise_turn(action), {}
+        if not isinstance(action, dict):
+            return None, {}
+        turn: str | None = None
+        if "on" in action:
+            turn = "on" if action["on"] else "off"
+        elif "turn" in action:
+            turn = cls._normalise_turn(action["turn"])
+        kw: dict[str, Any] = {}
+        for key in ("brightness", "gain", "white", "red", "green", "blue"):
+            if key in action and action[key] is not None:
+                kw[key] = action[key]
+        temp = action.get("temperature", action.get("temp"))
+        if isinstance(temp, (int, float)) and not isinstance(temp, bool):
+            kw["temperature"] = min(
+                _V2_LIGHT_MAX_KELVIN, max(_V2_LIGHT_MIN_KELVIN, int(temp))
+            )
+        return turn, kw

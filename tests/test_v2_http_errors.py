@@ -1,6 +1,7 @@
 """A refused v2 command must not carry the auth_key into a log line.
 
-The v2 command endpoints (``set/cover``, and ``set/light`` since #66) take the
+The v2 command endpoints (``set/cover``, ``set/light`` since #66 and
+``set/switch`` since #79) take the
 key in the query string, as Shelly documents them. ``aiohttp``'s
 ``ClientResponseError`` renders the full request URL — query string included —
 in its ``str()``, and the client used to interpolate that error into its own
@@ -89,7 +90,7 @@ class _Session:
 
 def _cover(session: _Session) -> None:
     api = ShellyCloudControl(session, SERVER, FAKE_KEY)  # type: ignore[arg-type]
-    asyncio.run(api.roller_control("abc", direction="open", gen2=True))
+    asyncio.run(api.cover_set("abc", position="open"))
 
 
 def test_a_refused_cover_command_does_not_put_the_key_in_the_error() -> None:
@@ -121,7 +122,7 @@ def test_a_transport_failure_does_not_put_the_key_in_the_error() -> None:
 def test_a_successful_answer_is_still_returned() -> None:
     """Negative control: only the error path changed."""
     api = ShellyCloudControl(_Session(200, '{"ok":1}'), SERVER, FAKE_KEY)  # type: ignore[arg-type]
-    assert asyncio.run(api.roller_control("abc", direction="open", gen2=True)) == {"ok": 1}
+    assert asyncio.run(api.cover_set("abc", position="open")) == {"ok": 1}
 
 
 # ── The exception chain, not just the message (review of #66) ─────────
@@ -206,13 +207,15 @@ def test_url_encoded_echoes_of_the_key_are_redacted(echo: str) -> None:
     [("", {}), ("OK", {}), ('{"isok": true}', {"isok": True}), ("null", {})],
     ids=["empty", "plain-text", "json", "json-null"],
 )
-@pytest.mark.parametrize("endpoint", ["light", "cover"])
+@pytest.mark.parametrize("endpoint", ["light", "cover", "switch"])
 def test_any_2xx_is_success_whatever_the_body(endpoint: str, body: str, expected: Any) -> None:
     api = ShellyCloudControl(_Session(200, body), SERVER, FAKE_KEY)  # type: ignore[arg-type]
     if endpoint == "light":
         result = asyncio.run(api.light_set("abc", on=True))
+    elif endpoint == "switch":
+        result = asyncio.run(api.switch_set("abc", on=True))
     else:
-        result = asyncio.run(api.roller_control("abc", direction="open", gen2=True))
+        result = asyncio.run(api.cover_set("abc", position="open"))
     assert result == expected
 
 
