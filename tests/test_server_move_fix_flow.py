@@ -724,14 +724,22 @@ def test_both_card_texts_carry_the_fix_flow(name: str, key: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "label"),
-    [("translations/en.json", "Repair"), ("translations/de.json", "Reparieren")],
+    ("name", "action"),
+    [
+        ("translations/en.json", "Find Shelly devices no longer in your account"),
+        ("translations/de.json", "Shelly-Geräte finden, die nicht mehr in deinem Konto sind"),
+    ],
 )
-def test_the_card_texts_name_the_repair_button(name: str, label: str) -> None:
-    """Home Assistant's own label for the button: "Repair" / "Reparieren"."""
-    issues = _load(name)["issues"]
-    for key in ("account_moved", "account_moved_reported"):
-        assert f"**{label}**" in issues[key]["description"], key
+def test_the_manual_step_keeps_the_hints_of_the_old_card(
+    name: str, action: str
+) -> None:
+    """A fixable card shows no description (hassfest forbids one), so the
+    two "it may not be a server move" hints the card text used to carry —
+    a BLU gateway that is offline, devices removed on purpose — live in the
+    flow step that opens when no server is reported."""
+    step = _load(name)["issues"]["account_moved"]["fix_flow"]["step"]["server_manual"]
+    assert "BLU" in step["description"]
+    assert f"**{action}**" in step["description"]
 
 
 @pytest.mark.parametrize("name", FILES)

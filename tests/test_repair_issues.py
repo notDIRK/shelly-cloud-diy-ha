@@ -835,12 +835,20 @@ _FIXABLE_ISSUE_KEYS = {"account_moved", "account_moved_reported"}
 
 
 def test_every_issue_has_title_and_description_only() -> None:
-    """No fix_flow, except on the two texts of the server-move card."""
+    """No fix_flow, except on the two texts of the server-move card.
+
+    hassfest puts ``description`` and ``fix_flow`` in one exclusion group
+    ("two or more values in the same group of exclusion 'fixable'"): a
+    fixable issue carries ``title`` + ``fix_flow`` and nothing else. A
+    fixable card's description would never be shown anyway — the button
+    opens the flow directly.
+    """
     for name, data in _all_files().items():
         for key, issue in data["issues"].items():
-            expected = {"title", "description"}
             if key in _FIXABLE_ISSUE_KEYS:
-                expected.add("fix_flow")
+                expected = {"title", "fix_flow"}
+            else:
+                expected = {"title", "description"}
             assert set(issue) == expected, f"{name}:{key}"
 
 
@@ -860,7 +868,9 @@ def test_placeholders_match_between_languages_and_code() -> None:
         for lang in ("en.json", "de.json"):
             issue = files[lang]["issues"][key]
             tokens[lang] = set(
-                re.findall(r"\{(\w+)\}", issue["title"] + issue["description"])
+                re.findall(
+                    r"\{(\w+)\}", issue["title"] + issue.get("description", "")
+                )
             )
         assert tokens["en.json"] == tokens["de.json"], key
         assert tokens["en.json"] <= _SUPPLIED_PLACEHOLDERS, key
@@ -903,5 +913,12 @@ def test_german_is_actually_translated() -> None:
     en = files["en.json"]["issues"]
     de = files["de.json"]["issues"]
     for key in _EXPECTED_ISSUE_KEYS:
-        for field in ("title", "description"):
-            assert de[key][field] != en[key][field], f"{key}:{field} untranslated"
+        for field, value in _strings(en[key]):
+            # Field labels may keep the app's own English term ("Authorization
+            # cloud key", as in the config flow); prose may not.
+            if not field.endswith((".title", ".description")):
+                continue
+            de_value = de[key]
+            for part in field.strip(".").split("."):
+                de_value = de_value[part]
+            assert de_value != value, f"{key}:{field} untranslated"
