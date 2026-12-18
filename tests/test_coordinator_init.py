@@ -54,6 +54,7 @@ REQUIRED = {
     "_health_streak",
     "_health_since",
     "device_health",
+    "device_id_store",
 }
 
 
