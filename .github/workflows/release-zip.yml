@@ -1,17 +1,24 @@
-name: Attach release ZIP
+name: Draft release with ZIP
 
-# Attaches a HACS-installable shelly_cloud_diy.zip to every published GitHub
-# release. HACS downloads this asset (see "filename" in hacs.json), which makes
-# GitHub increment the asset's download counter — a cumulative, non-expiring
-# install signal, unlike the 14-day Traffic → Clones window.
+# Builds the HACS-installable shelly_cloud_diy.zip (HACS downloads this asset,
+# see "filename" in hacs.json) and attaches it to a DRAFT release.
+#
+# Why a draft first: this repository has GitHub's immutable releases turned
+# on. A published release can no longer take assets, so the old flow
+# ("attach the ZIP once the release is published") failed with HTTP 422 for
+# v0.19.1 and left a release HACS could not install. Now the ZIP goes onto a
+# draft, which is still mutable; the maintainer checks it and publishes it by
+# hand (gh release edit <tag> --draft=false). Nothing is published from here.
+#
+# The ZIP's download counter stays a cumulative, non-expiring install signal.
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to (re)attach the ZIP to"
+        description: "Existing tag whose draft release should get the ZIP"
         required: true
 
 permissions:
@@ -19,10 +26,25 @@ permissions:
 
 jobs:
   build:
-    name: Build and upload ZIP
+    name: Build ZIP and attach it to a draft release
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Manifest version must match the tag
+        run: |
+          want="${TAG#v}"
+          have="$(jq -r .version custom_components/shelly_cloud_diy/manifest.json)"
+          if [ "$have" != "$want" ]; then
+            echo "::error::manifest.json says $have, tag is $TAG"
+            exit 1
+          fi
 
       - name: Build shelly_cloud_diy.zip
         run: |
@@ -30,8 +52,26 @@ jobs:
           zip -r "$GITHUB_WORKSPACE/shelly_cloud_diy.zip" . \
             -x '*__pycache__*' -x '*.pyc' -x '*.ruff_cache*'
 
-      - name: Upload to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" shelly_cloud_diy.zip --clobber
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v h="## $TAG " 'index($0, h) == 1 {f = 1; next} /^## / {f = 0} f' \
+            CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section '## $TAG — …'"
+            exit 1
+          fi
+
+      - name: Create the draft, or refresh the ZIP on an existing draft
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          if gh release view "$TAG" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null | grep -q true; then
+            gh release upload "$TAG" shelly_cloud_diy.zip --clobber --repo "$repo"
+          elif gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
+            echo "::error::$TAG is already published; immutable releases cannot take assets. Cut a new version."
+            exit 1
+          else
+            pre=""
+            case "$TAG" in *-*) pre="--prerelease" ;; esac
+            gh release create "$TAG" shelly_cloud_diy.zip --repo "$repo" \
+              --draft --verify-tag $pre --title "$TAG" --notes-file notes.md
+          fi
