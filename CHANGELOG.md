@@ -9,8 +9,18 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
-## Unreleased
+## v0.20.0 — 2026-12-18
 
+- **Includes the command fix of v0.19.1 (#79, #80).** v0.19.1 could not be
+  installed through HACS (its download file was missing), so this is the
+  first installable release with it: switching, dimming and cover commands
+  go through Shelly's documented v2 control API and work again.
+- **Correction to the v0.19.1 notes:** the cause is less clear than stated
+  there. The deprecated v1 control endpoints refused some existing cloud
+  keys with HTTP 401 while reads kept working; a reporter got v1 commands
+  working again with a **new** key (changing the Shelly password generates
+  one). The v2 endpoints accepted the old keys as well, so with this release
+  no new key is needed either way.
 - **New: the server-move repair has a Repair button.** When Shelly moves your
   account to another cloud server, the repair card (both of its texts — the
   device-count one and the "Shelly reports your account on …" one) now opens
