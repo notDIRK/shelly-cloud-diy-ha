@@ -119,7 +119,16 @@ git push origin main
 git tag -a vX.Y.Z -m "Release X.Y.Z"
 git push origin vX.Y.Z
 
-# 4. GitHub release
-gh release create vX.Y.Z --repo notDIRK/shelly-cloud-diy-ha \
-  --title "vX.Y.Z" --notes "…"
+# 4. The tag push starts .github/workflows/release-zip.yml: it checks
+#    manifest version == tag, builds shelly_cloud_diy.zip and creates a
+#    DRAFT release (notes = the CHANGELOG section "## vX.Y.Z — …").
+#    Check the draft has the ZIP, then publish it:
+gh release view vX.Y.Z --repo notDIRK/shelly-cloud-diy-ha --json isDraft,assets
+gh release edit vX.Y.Z --repo notDIRK/shelly-cloud-diy-ha --draft=false --latest
 ```
+
+⚠ **Immutable releases are on** for this repo. A published release can no
+longer take assets and its tag cannot be reused. Never `gh release create`
+a published release by hand: without the ZIP, HACS cannot install it
+(v0.19.1 was lost that way and is now a prerelease). Always publish the
+draft the workflow made.
