@@ -9,6 +9,22 @@ full reasoning and the reporters' credits:
 the history is readable from a checkout alone, including on the Gitea mirror,
 which has no release pages.
 
+## v0.22.0 — 2026-12-20
+
+- **New: temperature probes, humidity and voltage input on Gen1 add-ons**
+  (#86, thanks @AndreasGreif). On a Shelly Uni Gen1, and on a Shelly 1/1PM
+  Gen1 with the temperature add-on, every DS18B20 probe now becomes its own
+  temperature sensor ("External temperature 1", "… 2", …), a DHT22 becomes
+  a humidity sensor, and each voltage input (ADC) of the Uni becomes a
+  voltage sensor. Each probe is tracked by its hardware id, so when one
+  probe fails and Shelly renumbers the rest, the others keep their entity
+  and their history. A probe Shelly reports as invalid (`999`) shows no
+  value instead of 999 °C. The DHT22 humidity is built from Shelly's
+  documentation; no real payload with it has been seen yet.
+- Fixed: the "coverage" section of a device's diagnostics listed Gen1 relays
+  as not turned into entities, although they are switches. The report now
+  also checks the switch builder.
+
 ## v0.21.0 — 2026-12-18
 
 - **New: the integration now remembers every device id it has seen, per
