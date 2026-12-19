@@ -75,8 +75,11 @@ _INTENTIONALLY_UNWIRED: dict[str, set[Any]] = {
     # ``wifi_sta.rssi`` was wired from that documentation deliberately and in
     # isolation; doing the same for eighteen more shapes in one change is the
     # bulk guesswork #32 warns about. They need a Gen1 payload first.
+    # (``adc|adc``, ``sensor|extTemp`` and ``sensor|humidity`` stood here
+    # until #86, when the first Gen1 payload with add-on probes arrived — a
+    # Shelly Uni. ``adcs`` and ``ext_temperature`` are measured; the DHT22
+    # humidity is wired from the docs and built only where an entry exists.)
     "BLOCK_SENSORS": {
-        ("adc", "adc"),
         ("device", "deviceTemp"),
         ("device", "energy"),
         ("device", "power"),
@@ -88,9 +91,7 @@ _INTENTIONALLY_UNWIRED: dict[str, set[Any]] = {
         ("relay", "energy"),
         ("roller", "rollerEnergy"),
         ("roller", "rollerPower"),
-        ("sensor", "extTemp"),
         ("sensor", "gas"),
-        ("sensor", "humidity"),
         ("sensor", "luminosity"),
         ("sensor", "selfTest"),
         ("sensor", "tilt"),

@@ -434,6 +434,7 @@ def _coverage_diagnostics(
         from . import binary_sensor as binary_sensor_platform
         from . import climate as climate_platform
         from . import sensor as sensor_platform
+        from . import switch as switch_platform
 
         # The same dispatch the two platforms make, so the report is judged
         # against the builders that would really have run for this device.
@@ -471,6 +472,12 @@ def _coverage_diagnostics(
                 builders += (
                     ("climate.block", climate_platform._create_climate_entities),
                 )
+
+        # Relay switches for every generation. Left out before #86, so each
+        # Gen1 ``relays`` block was reported uncovered while it had switches.
+        builders += (
+            ("switch", switch_platform._create_channel_switches),
+        )
 
         covered: set[str] = set()
         entity_count = 0

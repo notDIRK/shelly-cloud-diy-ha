@@ -43,6 +43,42 @@ def _controllable_script_keys(
     return controllable_keys(coordinator, device_id, "cloud_control_script_keys")
 
 
+def _create_channel_switches(
+    device_id: str,
+    status: dict[str, Any],
+    created: set[str],
+    coordinator: ShellyCloudCoordinator,
+) -> list[SwitchEntity]:
+    """Relay switches: Gen1 ``relays[n]`` and Gen2+ ``switch:<n>``.
+
+    Module level so the diagnostics coverage report can run it too: before
+    #86 it never did, and called every Gen1 ``relays`` block uncovered.
+    """
+    entities: list[SwitchEntity] = []
+
+    # Gen1: relays array
+    for idx, _ in enumerate(status.get("relays", [])):
+        unique_id = f"{device_id}_switch_{idx}"
+        if unique_id not in created:
+            created.add(unique_id)
+            entities.append(ShellySwitch(
+                coordinator, device_id, idx, f"relays.{idx}", is_gen2=False
+            ))
+
+    # Gen2: switch:N pattern
+    for key in status:
+        if match := re.match(r"switch:(\d+)", key):
+            idx = int(match.group(1))
+            unique_id = f"{device_id}_switch_{idx}"
+            if unique_id not in created:
+                created.add(unique_id)
+                entities.append(ShellySwitch(
+                    coordinator, device_id, idx, key, is_gen2=True
+                ))
+
+    return entities
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -63,25 +99,11 @@ async def async_setup_entry(
         if not status:
             return entities
 
-        # Gen1: relays array
-        for idx, _ in enumerate(status.get("relays", [])):
-            unique_id = f"{device_id}_switch_{idx}"
-            if unique_id not in created_entities:
-                created_entities.add(unique_id)
-                entities.append(ShellySwitch(
-                    coordinator, device_id, idx, f"relays.{idx}", is_gen2=False
-                ))
-
-        # Gen2: switch:N pattern
-        for key in status:
-            if match := re.match(r"switch:(\d+)", key):
-                idx = int(match.group(1))
-                unique_id = f"{device_id}_switch_{idx}"
-                if unique_id not in created_entities:
-                    created_entities.add(unique_id)
-                    entities.append(ShellySwitch(
-                        coordinator, device_id, idx, key, is_gen2=True
-                    ))
+        entities.extend(
+            _create_channel_switches(
+                device_id, status, created_entities, coordinator
+            )
+        )
 
         # Virtual booleans, over the opt-in cloud control channel only.
         for key in _controllable_boolean_keys(coordinator, device_id):
@@ -149,6 +171,8 @@ class ShellySwitch(ShellyBaseEntity, SwitchEntity):
         super().__init__(coordinator, device_id, channel)
         self._key = key
         self._is_gen2 = is_gen2
+        # The top-level status key this switch reads, for the coverage report.
+        self._status_key = key if is_gen2 else "relays"
         self._attr_unique_id = f"{device_id}_switch_{channel}"
         self._attr_name = "Switch" if channel == 0 else f"Switch {channel + 1}"
 

@@ -22,6 +22,7 @@ from typing import Any
 from custom_components.shelly_cloud_diy import binary_sensor as binary_sensor_platform
 from custom_components.shelly_cloud_diy import diagnostics
 from custom_components.shelly_cloud_diy import sensor as sensor_platform
+from custom_components.shelly_cloud_diy import switch as switch_platform
 from custom_components.shelly_cloud_diy.diagnostics import (
     STRUCTURAL_STATUS_KEYS,
     _coverage_diagnostics,
@@ -143,11 +144,13 @@ def test_both_builders_raising_still_returns_a_report(monkeypatch) -> None:
 
     monkeypatch.setattr(sensor_platform, "_create_rpc_sensors", boom)
     monkeypatch.setattr(binary_sensor_platform, "_create_rpc_sensors", boom)
+    # The relay switches joined the report in #86.
+    monkeypatch.setattr(switch_platform, "_create_channel_switches", boom)
 
     report = _report(_covered_gen2_status())
 
     assert report["entities_built"] == 0
-    assert len(report["builder_errors"]) == 2
+    assert len(report["builder_errors"]) == 3
     assert "switch:0" in report["uncovered_keys"]
 
 
