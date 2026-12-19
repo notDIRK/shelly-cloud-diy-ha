@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
@@ -261,6 +261,53 @@ def _create_block_sensors(
                 entities.append(BlockSensor(
                     coordinator, device_id, desc, 0, "wifi_sta", "rssi"
                 ))
+
+    # Add-on probes (#86). ``ext_temperature`` is measured on a real Shelly
+    # Uni Gen1: ``{"0": {"hwID": "28…", "tC": 6.69, "tF": 44.04}, "1": …}``.
+    # ``ext_humidity`` (DHT22 only) is the documented ``{"0": {"hwID": …,
+    # "hum": 50}}``; nobody has sent one yet, so it is built only where an
+    # entry exists and cannot invent an entity.
+    for status_key, field, desc_key, label in (
+        ("ext_temperature", "tC", ("sensor", "extTemp"), "External temperature"),
+        ("ext_humidity", "hum", ("sensor", "humidity"), "External humidity"),
+    ):
+        probes = status.get(status_key)
+        if not isinstance(probes, dict):
+            continue
+        desc = BLOCK_SENSORS.get(desc_key)
+        if desc is None:
+            continue
+        numbered = len(probes) > 1
+        for index, probe in sorted(probes.items(), key=lambda item: str(item[0])):
+            if not isinstance(probe, dict) or field not in probe:
+                continue
+            hw_id = probe.get("hwID")
+            hw_id = hw_id if isinstance(hw_id, str) and hw_id else None
+            entity = BlockExtProbeSensor(
+                coordinator, device_id, desc, status_key, field,
+                str(index), hw_id,
+                f"{label} {int(index) + 1}" if numbered and str(index).isdigit()
+                else label,
+            )
+            if entity.unique_id not in created:
+                created.add(entity.unique_id)
+                entities.append(entity)
+
+    # Voltage inputs of the Shelly Uni, measured (#86): ``"adcs":
+    # [{"voltage": 26.53}]``.
+    adcs = status.get("adcs")
+    if isinstance(adcs, list):
+        desc = BLOCK_SENSORS.get(("adc", "adc"))
+        if desc:
+            for idx, adc in enumerate(adcs):
+                if not isinstance(adc, dict) or "voltage" not in adc:
+                    continue
+                uid = f"{device_id}_{desc.key}_{idx}"
+                if uid not in created:
+                    created.add(uid)
+                    entities.append(BlockSensor(
+                        coordinator, device_id, desc, idx, "adcs", "voltage"
+                    ))
 
     return entities
 
@@ -852,6 +899,75 @@ class BlockSensor(ShellyBaseEntity, SensorEntity):
         if value is not None and self._description.value_fn:
             value = self._description.value_fn(value)
 
+        return _plausible_reading(self._description, value)
+
+
+# The add-on documents ``999`` as "invalid" for ``tC``, ``tF`` and ``hum``.
+_EXT_PROBE_INVALID: Final = 999
+
+
+class BlockExtProbeSensor(ShellyBaseEntity, SensorEntity):
+    """One DS18B20 / DHT22 probe on a Gen1 add-on (#86).
+
+    Shelly numbers the probes ``"0"``, ``"1"``, … in the order it finds them,
+    so when one fails the next one takes its index. The probe is therefore
+    tracked by its ``hwID``; the index is only the fallback for an entry
+    without one.
+    """
+
+    def __init__(
+        self,
+        coordinator: ShellyCloudCoordinator,
+        device_id: str,
+        description: BlockSensorDescription,
+        status_key: str,
+        field: str,
+        index: str,
+        hw_id: str | None,
+        name: str,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, device_id, 0)
+        self._description = description
+        self._status_key = status_key
+        self._field = field
+        self._index = index
+        self._hw_id = hw_id
+        self._attr_unique_id = f"{device_id}_{status_key}_{hw_id or index}"
+        self._attr_name = name
+        self._attr_device_class = description.device_class
+        self._attr_state_class = description.state_class
+        self._attr_native_unit_of_measurement = (
+            description.native_unit_of_measurement
+        )
+        if description.suggested_display_precision is not None:
+            self._attr_suggested_display_precision = (
+                description.suggested_display_precision
+            )
+
+    def _probe(self) -> dict[str, Any] | None:
+        probes = self.device_status.get(self._status_key)
+        if not isinstance(probes, dict):
+            return None
+        if self._hw_id is None:
+            probe = probes.get(self._index)
+            return probe if isinstance(probe, dict) else None
+        for probe in probes.values():
+            if isinstance(probe, dict) and probe.get("hwID") == self._hw_id:
+                return probe
+        return None
+
+    @property
+    def native_value(self) -> float | int | None:
+        """Return the probe's reading, or None while it is missing or invalid."""
+        probe = self._probe()
+        if probe is None:
+            return None
+        value = probe.get(self._field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if value == _EXT_PROBE_INVALID:
+            return None
         return _plausible_reading(self._description, value)
 
 
